@@ -8,3 +8,6 @@ out/
 scope/scope.yaml
 *.log
 .pytest_cache/
+target-src/
+benchmark/target-src/
+benchmark/report*.json

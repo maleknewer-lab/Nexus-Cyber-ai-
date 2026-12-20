@@ -10,31 +10,38 @@ within the legal/ethical boundaries defined in [`docs/DESIGN.md`](docs/DESIGN.md
 > marked `authorized: true`. Scope is enforced **in code** (fail-closed), not
 > just by convention.
 
-## Status — Phase 1 (skeleton)
+## Status — Phases 1–2
 
-This is the phase-1 foundation from the roadmap:
+Foundation + static analysis from the roadmap:
 
 - **Orchestrator + CLI** — reads `scope.yaml`, runs modules in order, and
   refuses any target not explicitly in scope.
 - **Scope enforcement** (`core/scope.py`) — supports `web` / `mobile` / `network`
-  target types; hostnames, base URLs and CIDR ranges.
+  target types; hostnames, base URLs, CIDR ranges, and a per-target `code_path`
+  for static analysis.
 - **Unified Finding schema** (`core/finding.py`) — every module emits the same
   JSON structure (id, severity, OWASP category, target, evidence, status).
 - **Recon module** (`modules/recon.py`) — HTTP tech fingerprint + missing
   security headers (web) and nmap port scan (network). Uses `requests` and
   `python-nmap` only — **no scapy, no root**.
+- **SAST module** (`modules/sast.py`) — runs **semgrep** over the target's
+  `code_path` and maps results onto the Finding schema. Default rule packs are
+  tuned for Node.js (`p/javascript`, `p/typescript`, `p/nodejs`, `p/owasp-top-ten`).
+- **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
+  known false positives (vendored/generated/test paths, user-listed rule ids) by
+  marking them `false_positive`, and assigns a rough CVSS score. Conservative:
+  never raises severity, never deletes a finding.
 - **Minimal reporter** — JSON report + console summary.
 
-Later phases add SAST (semgrep), DAST (ZAP + nuclei), the Analysis layer,
-the Reporter, and the Knowledge Base — they slot into the existing module
-pipeline without restructuring.
+Later phases add DAST (ZAP + nuclei), a richer Reporter, and the Knowledge
+Base — they slot into the existing pipeline without restructuring.
 
 ## Layout
 
 ```
 core/            # finding schema, scope enforcement, module base, orchestrator
-modules/         # recon.py (sast/dast/analysis land here in later phases)
-reporting/       # phase-1 JSON + console reporter
+modules/         # recon.py, sast.py, analysis.py (dast lands here next phase)
+reporting/       # JSON + console reporter
 scope/           # scope.example.yaml  (copy to scope.yaml and edit)
 knowledge_base/  # reserved for phase 4
 docs/            # DESIGN.md
@@ -47,6 +54,7 @@ tests/           # unit tests — no live targets are contacted
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 # Network recon also needs the nmap binary: e.g. `apt install nmap`.
+# SAST needs semgrep (installed via requirements.txt; `semgrep --version` to verify).
 ```
 
 ## Usage

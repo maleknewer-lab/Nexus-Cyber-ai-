@@ -39,6 +39,8 @@ targets:
       - "127.0.0.1"
     urls:
       - "http://localhost:3000"
+    # Local source checkout for static analysis (SAST / semgrep). Owned code only.
+    code_path: "/path/to/xpark"
     notes: "Run the app under Docker locally before scanning. No production hosts."
 
   # ---- WEB application (second owned app) ----------------------------------

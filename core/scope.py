@@ -55,6 +55,9 @@ class Target:
     urls:
         Authorized base URLs (web targets). A request URL is in scope only if
         its host matches ``hosts`` or it starts with one of these base URLs.
+    code_path:
+        Local filesystem path to the target's source code (used by the SAST
+        module). Only a path you own and declared here is scanned.
     description / owner / notes:
         Free-form metadata for the report and the audit trail.
     """
@@ -63,6 +66,7 @@ class Target:
     type: TargetType
     hosts: List[str] = field(default_factory=list)
     urls: List[str] = field(default_factory=list)
+    code_path: Optional[str] = None
     description: str = ""
     owner: str = ""
     notes: str = ""
@@ -143,6 +147,7 @@ class Scope:
                 type=ttype,
                 hosts=[str(h) for h in entry.get("hosts", []) or []],
                 urls=[str(u) for u in entry.get("urls", []) or []],
+                code_path=(str(entry["code_path"]) if entry.get("code_path") else None),
                 description=str(entry.get("description", "")),
                 owner=str(entry.get("owner", "")),
                 notes=str(entry.get("notes", "")),

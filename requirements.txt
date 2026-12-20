@@ -7,6 +7,7 @@
 pyyaml>=6.0          # scope.yaml parsing
 requests>=2.31       # web recon (HTTP)
 python-nmap>=0.7.1   # network recon (requires the `nmap` binary installed)
+semgrep>=1.60        # SAST static analysis (provides the `semgrep` binary)
 
 # --- dev / test (optional) ---
 pytest>=8.0

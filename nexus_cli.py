@@ -29,7 +29,9 @@ import sys
 
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
+from modules.analysis import AnalysisLayer
 from modules.recon import ReconModule
+from modules.sast import SastModule
 from reporting import reporter
 
 
@@ -40,10 +42,22 @@ def build_modules(args: argparse.Namespace):
         recon_opts["timeout"] = args.timeout
     if args.ports:
         recon_opts["ports"] = args.ports
+
+    sast_opts = {}
+    if args.semgrep_config:
+        sast_opts["configs"] = args.semgrep_config
+
     return [
         ReconModule(recon_opts),
-        # Phase 2+: SastModule(), DastModule(), AnalysisModule() slot in here.
+        SastModule(sast_opts),
+        # Phase 3+: DastModule() slots in here.
     ]
+
+
+def build_analysis(args: argparse.Namespace):
+    if args.no_analysis:
+        return None
+    return AnalysisLayer(suppress_rules=args.suppress_rule or None)
 
 
 def main(argv=None) -> int:
@@ -59,6 +73,12 @@ def main(argv=None) -> int:
     parser.add_argument("--report", help="Write the JSON findings report to this path.")
     parser.add_argument("--timeout", type=float, help="HTTP timeout for recon (seconds).")
     parser.add_argument("--ports", help="Override nmap port list for network targets.")
+    parser.add_argument("--semgrep-config", action="append",
+                        help="Override semgrep config (repeatable), e.g. p/nodejs.")
+    parser.add_argument("--suppress-rule", action="append",
+                        help="Rule id to mark as false positive (repeatable).")
+    parser.add_argument("--no-analysis", action="store_true",
+                        help="Skip the analysis layer (raw findings).")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging.")
     args = parser.parse_args(argv)
 
@@ -87,7 +107,7 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 3
 
-    orchestrator = Orchestrator(scope, build_modules(args))
+    orchestrator = Orchestrator(scope, build_modules(args), analysis=build_analysis(args))
     try:
         results = orchestrator.run(args.targets)
     except ScopeError as exc:

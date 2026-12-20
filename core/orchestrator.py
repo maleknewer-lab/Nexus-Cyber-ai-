@@ -27,11 +27,18 @@ log = logging.getLogger("nexus.orchestrator")
 
 
 class Orchestrator:
-    """Runs scope-gated modules over authorized targets."""
+    """Runs scope-gated modules over authorized targets.
 
-    def __init__(self, scope: Scope, modules: Sequence[Module]) -> None:
+    An optional ``analysis`` post-processor (e.g.
+    :class:`modules.analysis.AnalysisLayer`) is applied to each target's
+    aggregated findings — de-duplicating, suppressing known false positives and
+    classifying — before they are returned.
+    """
+
+    def __init__(self, scope: Scope, modules: Sequence[Module], analysis=None) -> None:
         self.scope = scope
         self.modules = list(modules)
+        self.analysis = analysis
 
     def run_target(self, target_name: str) -> List[Finding]:
         """
@@ -65,6 +72,12 @@ class Orchestrator:
                 continue
             log.info("Module %r produced %d finding(s)", module.name, len(module_findings))
             findings.extend(module_findings)
+
+        if self.analysis is not None:
+            before = len(findings)
+            findings = self.analysis.analyze(findings)
+            log.info("Analysis layer: %d -> %d finding(s) for %r",
+                     before, len(findings), target.name)
 
         return findings
 

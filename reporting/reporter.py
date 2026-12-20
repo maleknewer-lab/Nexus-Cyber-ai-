@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Dict, List
 
-from core.finding import Finding, Severity
+from core.finding import Finding, FindingStatus, Severity
 
 
 def to_json(results: Dict[str, List[Finding]], indent: int = 2) -> str:
@@ -49,6 +49,7 @@ def summary(results: Dict[str, List[Finding]]) -> str:
                 lines.append(f"  {sev.value.upper():<9} {counts[sev]}")
         for f in sorted(findings, key=lambda x: x.severity.rank, reverse=True):
             loc = f" @ {f.location}" if f.location else ""
-            lines.append(f"    [{f.severity.value}] {f.title}{loc}")
+            flag = "" if f.status == FindingStatus.OPEN else f" ({f.status.value})"
+            lines.append(f"    [{f.severity.value}] {f.title}{loc}{flag}")
     lines.append(f"\nTotal findings across all targets: {grand_total}")
     return "\n".join(lines)

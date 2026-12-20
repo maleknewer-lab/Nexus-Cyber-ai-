@@ -1,0 +1,74 @@
+# ============================================================================
+# Nexus Cyber-AI — Scope of Authorization (scope.yaml)
+# ============================================================================
+#
+# This file is the LEGAL + TECHNICAL boundary of the framework. No module will
+# touch any host or URL that is not listed here. The orchestrator fails closed:
+# if `authorized` is not true, or a target/host is not listed, nothing runs.
+#
+# Only list assets that YOU OWN and are permitted to test. Prefer local Docker
+# or staging environments over shared production hosting.
+#
+# HOW TO ADD AN AUTHORIZED TARGET
+# -------------------------------
+#  1. Copy one of the blocks under `targets:` below.
+#  2. Give it a unique `name` (used in every finding and report).
+#  3. Set `type` to one of: web | mobile | network  (functions differ per type).
+#  4. List the exact `hosts` (hostnames / IPs / CIDR) and/or `urls` in scope.
+#     A concrete host/URL is scanned ONLY if it matches these values.
+#  5. Flip the top-level `authorized` flag to true once you have confirmed you
+#     own and may test every target listed.
+# ----------------------------------------------------------------------------
+
+engagement: "example-self-owned-assets"
+
+# Master safety switch. MUST be true for any scan to run. Set it only for
+# engagements you own and are authorized to test.
+authorized: false
+
+targets:
+  # ---- WEB application (local/staging copy of an owned Node.js app) ---------
+  - name: xpark-staging
+    type: web
+    description: "xpark web app — local/staging copy for testing (owned)."
+    owner: "Malek"
+    # A request is in scope only if its host matches `hosts` OR the URL starts
+    # with one of these base `urls`. Prefer localhost / staging.
+    hosts:
+      - "localhost"
+      - "127.0.0.1"
+    urls:
+      - "http://localhost:3000"
+    # Local source checkout for static analysis (SAST / semgrep). Owned code only.
+    code_path: "/path/to/xpark"
+    notes: "Run the app under Docker locally before scanning. No production hosts."
+
+  # ---- WEB application (second owned app) ----------------------------------
+  - name: parklogistik-staging
+    type: web
+    description: "parklogistik web app — staging copy (owned)."
+    owner: "Malek"
+    hosts:
+      - "127.0.0.1"
+    urls:
+      - "http://127.0.0.1:8080"
+
+  # ---- NETWORK target (owned internal range, e.g. a lab subnet) ------------
+  - name: lab-internal-net
+    type: network
+    description: "Owned internal lab subnet for network recon."
+    owner: "Malek"
+    # CIDR ranges are supported for network targets.
+    hosts:
+      - "127.0.0.1"
+      - "10.10.0.0/24"
+    notes: "Only owned lab ranges. Never a third-party or shared-hosting range."
+
+  # ---- MOBILE target (placeholder — functions added in a later phase) ------
+  - name: xpark-mobile
+    type: mobile
+    description: "xpark mobile app build (owned). Mobile modules land in a later phase."
+    owner: "Malek"
+    hosts: []
+    urls: []
+    notes: "Declared for scope completeness; no mobile scanning module yet."

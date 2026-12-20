@@ -1,0 +1,31 @@
+# ============================================================================
+# Benchmark target — OWASP Juice Shop (deliberately vulnerable Node.js app).
+#
+# Isolated, LOCAL only. Bound to 127.0.0.1 so it is never exposed off-host.
+# This is the reference target the framework is measured against; it is NOT a
+# production system and contains intentional vulnerabilities by design.
+#
+#   docker compose -f benchmark/docker-compose.yml up -d
+#   # app is now at http://127.0.0.1:3000
+#   docker compose -f benchmark/docker-compose.yml down
+# ============================================================================
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v17.1.1   # pinned for reproducible benchmarks
+    container_name: nexus-benchmark-juiceshop
+    # Bind to loopback only — the target must never be reachable off this host.
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: "no"
+    # Keep the deliberately-vulnerable target contained.
+    read_only: false
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - benchmark-net
+
+networks:
+  benchmark-net:
+    driver: bridge
+    internal: false   # the container needs no outbound access for the benchmark

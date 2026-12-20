@@ -1,0 +1,76 @@
+# ============================================================================
+# Minimal offline Node.js / TypeScript SAST ruleset for the benchmark.
+#
+# The production SAST module defaults to the semgrep registry packs
+# (p/javascript, p/typescript, p/nodejs, p/owasp-top-ten). Those require access
+# to semgrep.dev. This small, self-contained ruleset lets the benchmark run in
+# locked-down environments with no registry access, and keeps the benchmark
+# reproducible. Each rule carries OWASP metadata so the framework maps it onto
+# the unified Finding schema.
+#
+# Rules use `generic` mode + pattern-regex so they are robust to parser/version
+# differences; scope is limited to source files via `paths`.
+# ============================================================================
+
+rules:
+  - id: nexus-weak-hash-md5-sha1
+    languages: [generic]
+    severity: WARNING
+    message: "Weak cryptographic hash (MD5/SHA1) used — not collision-resistant."
+    metadata:
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      cwe: ["CWE-328"]
+    paths:
+      include: ["*.ts", "*.js"]
+      exclude: ["*.spec.ts", "*.test.ts"]
+    patterns:
+      - pattern-regex: "createHash\\(\\s*['\"](md5|sha1)['\"]\\s*\\)"
+
+  - id: nexus-sql-template-injection
+    languages: [generic]
+    severity: ERROR
+    message: "Possible SQL injection: SQL statement built with an interpolated expression."
+    metadata:
+      owasp: ["A03:2021 - Injection"]
+      cwe: ["CWE-89"]
+    paths:
+      include: ["*.ts", "*.js"]
+    patterns:
+      - pattern-regex: "(SELECT|INSERT|UPDATE|DELETE)\\s+.*\\$\\{"
+
+  - id: nexus-eval-usage
+    languages: [generic]
+    severity: ERROR
+    message: "Use of eval() — can lead to code injection (A03)."
+    metadata:
+      owasp: ["A03:2021 - Injection"]
+      cwe: ["CWE-95"]
+    paths:
+      include: ["*.ts", "*.js"]
+    patterns:
+      - pattern-regex: "[^A-Za-z0-9_]eval\\s*\\("
+
+  - id: nexus-insecure-yaml-load
+    languages: [generic]
+    severity: ERROR
+    message: "Insecure deserialization: yaml.load without a safe schema (A08)."
+    metadata:
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      cwe: ["CWE-502"]
+    paths:
+      include: ["*.ts", "*.js"]
+    patterns:
+      - pattern-regex: "yaml\\.load\\s*\\("
+
+  - id: nexus-hardcoded-secret
+    languages: [generic]
+    severity: WARNING
+    message: "Possible hardcoded secret / key material (A02)."
+    metadata:
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      cwe: ["CWE-798"]
+    paths:
+      include: ["*.ts", "*.js"]
+      exclude: ["*.spec.ts", "*.test.ts"]
+    patterns:
+      - pattern-regex: "(privateKey|secretKey|jwtSecret|password)\\s*[:=]\\s*['\"][^'\"]{8,}['\"]"

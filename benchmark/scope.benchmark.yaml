@@ -1,0 +1,26 @@
+# ============================================================================
+# Scope for the LOCAL benchmark target (OWASP Juice Shop).
+#
+# Authorized because the target is a local, isolated, deliberately-vulnerable
+# training app bound to 127.0.0.1 — not a live/production system.
+#
+# `code_path` points at the Juice Shop source checkout used for SAST. Populate
+# it with:  ./benchmark/fetch_target_source.sh   (clones into benchmark/target-src)
+# ============================================================================
+
+engagement: "nexus-benchmark-juiceshop"
+authorized: true
+
+targets:
+  - name: juice-shop
+    type: web
+    description: "OWASP Juice Shop — local benchmark target (deliberately vulnerable)."
+    owner: "benchmark"
+    hosts:
+      - "127.0.0.1"
+      - "localhost"
+    urls:
+      - "http://127.0.0.1:3000"
+    # Source checkout for SAST (relative to repo root). Run fetch_target_source.sh first.
+    code_path: "benchmark/target-src"
+    notes: "Isolated local training target only. Never point at a real deployment."

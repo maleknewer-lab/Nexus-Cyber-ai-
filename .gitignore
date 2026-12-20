@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+out/
+# Keep the example scope, but never commit a real engagement scope.
+scope/scope.yaml
+*.log
+.pytest_cache/

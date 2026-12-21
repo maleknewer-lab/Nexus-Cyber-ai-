@@ -1,0 +1,265 @@
+"""
+DAST tests — ZAP and nuclei are never launched.
+
+Canned ZAP JSON / nuclei JSONL are mapped onto the unified Finding schema, and
+the module's runners are monkeypatched. Also checks scope post-filtering,
+passive-by-default behaviour and graceful degradation.
+"""
+
+import json
+
+import pytest
+
+from core.finding import FindingStatus, OwaspCategory, Severity
+from core.orchestrator import Orchestrator
+from core.scope import Scope, ScopeError
+from modules import dast as dast_mod
+from modules.dast import DastModule, parse_nuclei_jsonl, parse_zap_json
+
+
+def make_scope(allow_active=False, urls=("http://127.0.0.1:3000",)):
+    return Scope.from_dict({
+        "engagement": "t",
+        "authorized": True,
+        "targets": [{
+            "name": "app",
+            "type": "web",
+            "hosts": ["127.0.0.1"],
+            "urls": list(urls),
+            "allow_active_scan": allow_active,
+        }],
+    })
+
+
+ZAP_REPORT = {
+    "@version": "2.15.0",
+    "site": [{
+        "@name": "http://127.0.0.1:3000",
+        "alerts": [
+            {
+                "pluginid": "40018", "alert": "SQL Injection", "riskcode": "3",
+                "confidence": "2", "cweid": "89", "wascid": "19",
+                "desc": "<p>SQL injection may be possible.</p>",
+                "solution": "<p>Use prepared statements.</p>",
+                "reference": "<p>https://owasp.org/www-community/attacks/SQL_Injection</p>",
+                "instances": [
+                    {"uri": "http://127.0.0.1:3000/rest/user/login", "method": "POST",
+                     "param": "email", "attack": "'", "evidence": "SQLITE_ERROR"},
+                    {"uri": "http://evil.example.com/x", "method": "GET"},
+                ],
+            },
+            {
+                "pluginid": "10038", "alert": "Content Security Policy (CSP) Header Not Set",
+                "riskcode": "2", "confidence": "3", "cweid": "693",
+                "instances": [{"uri": "http://127.0.0.1:3000/", "method": "GET"}],
+            },
+            {
+                "pluginid": "10010", "alert": "Off-site only", "riskcode": "1",
+                "confidence": "2", "cweid": "1004",
+                "instances": [{"uri": "https://cdn.example.org/lib.js", "method": "GET"}],
+            },
+            {
+                "pluginid": "10096", "alert": "Timestamp Disclosure", "riskcode": "0",
+                "confidence": "0", "cweid": "200",
+                "instances": [{"uri": "http://127.0.0.1:3000/main.js", "method": "GET"}],
+            },
+        ],
+    }],
+}
+
+NUCLEI_LINES = [
+    json.dumps({
+        "template-id": "CVE-2021-1234", "type": "http",
+        "matched-at": "http://127.0.0.1:3000/api/x",
+        "info": {"name": "Some CVE", "severity": "critical", "tags": ["cve", "rce"],
+                 "classification": {"cve-id": ["cve-2021-1234"], "cvss-score": 9.8},
+                 "reference": ["https://nvd.nist.gov/vuln/detail/CVE-2021-1234"]},
+    }),
+    json.dumps({
+        "template-id": "ssrf-param", "type": "http",
+        "matched-at": "http://127.0.0.1:3000/profile/image/url",
+        "info": {"name": "SSRF", "severity": "high", "tags": "ssrf,oast"},
+    }),
+    json.dumps({
+        "template-id": "jwt-none", "type": "http", "matcher-name": "alg-none",
+        "matched-at": "http://127.0.0.1:3000/rest/user/whoami",
+        "info": {"name": "JWT none alg", "severity": "high", "tags": ["jwt"],
+                 "classification": {"cwe-id": ["cwe-287"]}},
+    }),
+    json.dumps({
+        "template-id": "offsite", "matched-at": "http://other.host/",
+        "info": {"name": "Should be dropped", "severity": "high"},
+    }),
+    "[INF] not json",
+    "",
+]
+
+
+# ---- parsers ---------------------------------------------------------------
+
+def test_zap_maps_severity_owasp_and_location():
+    scope = make_scope()
+    target = scope.targets["app"]
+    findings = {f.title: f for f in parse_zap_json(ZAP_REPORT, target, scope)}
+
+    sqli = findings["SQL Injection"]
+    assert sqli.severity == Severity.HIGH
+    assert sqli.owasp_category == OwaspCategory.A03_INJECTION
+    assert sqli.location == "http://127.0.0.1:3000/rest/user/login"
+    assert sqli.remediation == "Use prepared statements."
+    assert sqli.description == "SQL injection may be possible."
+    assert "CWE-89" in sqli.tags
+    assert sqli.references == ["https://owasp.org/www-community/attacks/SQL_Injection"]
+
+    csp = findings["Content Security Policy (CSP) Header Not Set"]
+    assert csp.severity == Severity.MEDIUM
+    assert csp.owasp_category == OwaspCategory.A05_SECURITY_MISCONFIGURATION
+
+
+def test_zap_drops_out_of_scope_instances_and_alerts():
+    scope = make_scope()
+    findings = parse_zap_json(ZAP_REPORT, scope.targets["app"], scope)
+    titles = {f.title for f in findings}
+    assert "Off-site only" not in titles
+    sqli = next(f for f in findings if f.title == "SQL Injection")
+    uris = [i["uri"] for i in sqli.evidence["instances"]]
+    assert uris == ["http://127.0.0.1:3000/rest/user/login"]
+    assert sqli.evidence["instance_count"] == 1
+
+
+def test_zap_confidence_zero_is_false_positive():
+    scope = make_scope()
+    findings = parse_zap_json(ZAP_REPORT, scope.targets["app"], scope)
+    ts = next(f for f in findings if f.title == "Timestamp Disclosure")
+    assert ts.status == FindingStatus.FALSE_POSITIVE
+
+
+def test_nuclei_maps_and_filters():
+    scope = make_scope()
+    findings = parse_nuclei_jsonl(NUCLEI_LINES, scope.targets["app"], scope)
+    by_id = {f.evidence["check_id"]: f for f in findings}
+    assert set(by_id) == {"CVE-2021-1234", "ssrf-param", "jwt-none"}
+
+    cve = by_id["CVE-2021-1234"]
+    assert cve.severity == Severity.CRITICAL
+    assert cve.owasp_category == OwaspCategory.A06_VULNERABLE_COMPONENTS
+    assert cve.cvss_score == 9.8
+    assert "CVE-2021-1234" in cve.tags
+
+    assert by_id["ssrf-param"].owasp_category == OwaspCategory.A10_SSRF
+    jwt = by_id["jwt-none"]
+    assert jwt.owasp_category == OwaspCategory.A07_AUTH_FAILURES
+    assert jwt.title == "JWT none alg [alg-none]"
+
+
+# ---- module ----------------------------------------------------------------
+
+def test_module_runs_both_tools_with_mocks(monkeypatch):
+    scope = make_scope()
+    module = DastModule()
+    calls = []
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(module, "_run_zap", lambda url, active: calls.append(("zap", url, active)) or ZAP_REPORT)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: calls.append(("nuclei", url)) or NUCLEI_LINES)
+
+    findings = module.run(scope.targets["app"], scope)
+    assert ("zap", "http://127.0.0.1:3000", False) in calls
+    assert ("nuclei", "http://127.0.0.1:3000") in calls
+    assert all(f.source_module == "dast" for f in findings)
+    assert {f.evidence.get("tool") for f in findings} == {"zap", "nuclei"}
+    assert all(f.evidence.get("scan_mode") == "passive"
+               for f in findings if f.evidence.get("tool") == "zap")
+
+
+@pytest.mark.parametrize("requested,allowed,expected", [
+    (False, False, False),
+    (True, False, False),   # requested but target did not opt in -> passive
+    (False, True, False),   # target allows but not requested -> passive
+    (True, True, True),
+])
+def test_active_scan_requires_request_and_scope_opt_in(monkeypatch, requested, allowed, expected):
+    scope = make_scope(allow_active=allowed)
+    module = DastModule({"active": requested, "tools": ["zap"]})
+    seen = []
+    monkeypatch.setattr(module, "_run_zap", lambda url, active: seen.append(active) or {"site": []})
+    module.run(scope.targets["app"], scope)
+    assert seen == [expected]
+
+
+def test_scope_yaml_only_literal_true_allows_active():
+    scope = Scope.from_dict({"authorized": True, "targets": [
+        {"name": "a", "type": "web", "allow_active_scan": "yes"},
+        {"name": "b", "type": "web", "allow_active_scan": True},
+        {"name": "c", "type": "web"},
+    ]})
+    assert scope.targets["a"].allow_active_scan is False
+    assert scope.targets["b"].allow_active_scan is True
+    assert scope.targets["c"].allow_active_scan is False
+
+
+def test_target_not_in_active_scope_aborts_before_any_tool(monkeypatch):
+    # A Target object that the scope passed to the module does not authorize
+    # (e.g. from another scope file) must stop the module before any tool runs.
+    other = Scope.from_dict({"authorized": True, "targets": [
+        {"name": "prod", "type": "web", "urls": ["https://prod.example.com"]}]})
+    scope = make_scope()
+    module = DastModule()
+    monkeypatch.setattr(module, "_run_zap", lambda *a: pytest.fail("ZAP must not run"))
+    monkeypatch.setattr(module, "_run_nuclei", lambda *a: pytest.fail("nuclei must not run"))
+    with pytest.raises(ScopeError):
+        module.run(other.targets["prod"], scope)
+
+
+def test_unauthorized_scope_aborts_before_any_tool(monkeypatch):
+    scope = make_scope()
+    scope.authorized = False
+    module = DastModule()
+    monkeypatch.setattr(module, "_run_zap", lambda *a: pytest.fail("ZAP must not run"))
+    monkeypatch.setattr(module, "_run_nuclei", lambda *a: pytest.fail("nuclei must not run"))
+    with pytest.raises(ScopeError):
+        module.run(scope.targets["app"], scope)
+
+
+def test_tools_missing_degrade_to_info(monkeypatch):
+    scope = make_scope()
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda name: None)
+    findings = DastModule().run(scope.targets["app"], scope)
+    titles = {f.title for f in findings}
+    assert "DAST dependency missing: OWASP ZAP" in titles
+    assert "DAST dependency missing: nuclei" in titles
+    assert all(f.severity == Severity.INFO for f in findings)
+
+
+def test_no_urls_skips():
+    scope = Scope.from_dict({"authorized": True, "targets": [{"name": "app", "type": "web"}]})
+    findings = DastModule().run(scope.targets["app"], scope)
+    assert len(findings) == 1 and findings[0].title == "DAST skipped: no urls"
+
+
+def test_zap_command_prefers_local_then_docker(monkeypatch, tmp_path):
+    module = DastModule()
+    monkeypatch.setattr(dast_mod.shutil, "which",
+                        lambda n: "/x/" + n if n == "zap-baseline.py" else None)
+    cmd = module._zap_command("http://127.0.0.1:3000", False, tmp_path, "r.json")
+    assert cmd[0] == "zap-baseline.py" and "-J" in cmd
+
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/docker" if n == "docker" else None)
+    cmd = module._zap_command("http://127.0.0.1:3000", True, tmp_path, "r.json")
+    assert cmd[:2] == ["docker", "run"] and "zap-full-scan.py" in cmd
+    assert "--network" in cmd and "host" in cmd
+
+
+def test_nuclei_command_is_safe_by_default():
+    cmd = DastModule()._nuclei_command("http://127.0.0.1:3000")
+    assert "-no-interactsh" in cmd
+    assert cmd[cmd.index("-etags") + 1] == "dos"
+    assert cmd[cmd.index("-u") + 1] == "http://127.0.0.1:3000"
+
+
+def test_orchestrator_runs_dast_for_web_target(monkeypatch):
+    scope = make_scope()
+    module = DastModule({"tools": ["nuclei"]})
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/" + n)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    results = Orchestrator(scope, [module]).run(["app"])
+    assert len(results["app"]) == 3

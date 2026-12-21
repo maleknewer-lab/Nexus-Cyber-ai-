@@ -64,3 +64,39 @@ def test_report_formats_without_error():
     result = scoring.score([mk(OwaspCategory.A03_INJECTION)], GROUND_TRUTH, ["sast"])
     text = scoring.format_report(result)
     assert "Detection rate" in text
+
+
+def mk_mod(owasp, module):
+    return Finding(title="x", severity=Severity.HIGH, owasp_category=owasp,
+                   target="t", source_module=module)
+
+
+def test_detected_by_attributes_modules():
+    findings = [
+        mk_mod(OwaspCategory.A03_INJECTION, "sast"),
+        mk_mod(OwaspCategory.A03_INJECTION, "dast"),
+        mk_mod(OwaspCategory.A01_BROKEN_ACCESS_CONTROL, "dast"),
+    ]
+    result = scoring.score(findings, GROUND_TRUTH, ["sast", "dast"])
+    assert result.detected_by["A03:2021-Injection"] == ["dast", "sast"]
+    assert result.detected_by["A01:2021-Broken Access Control"] == ["dast"]
+    assert result.open_by_module == {"sast": 1, "dast": 2}
+    d = result.as_dict()
+    assert d["detected_by"]["A03:2021-Injection"] == ["dast", "sast"]
+    assert "[dast, sast]" in scoring.format_report(result)
+
+
+def test_real_ground_truth_module_coverage():
+    """The shipped ground truth: every category is detectable by some module,
+    A06 needs SCA/DAST (not SAST), and the full pipeline covers all of them."""
+    from pathlib import Path
+
+    import yaml
+
+    gt = yaml.safe_load((Path(__file__).resolve().parent.parent
+                         / "benchmark" / "ground_truth.yaml").read_text(encoding="utf-8"))
+    a06 = next(e for e in gt["owasp_expected"] if e["id"].startswith("A06"))
+    assert "sca" in a06["detectable_by"] and "sast" not in a06["detectable_by"]
+    full = scoring.score([], gt, ["recon", "sast", "sca", "dast"])
+    assert full.expected_detectable == full.expected_total == len(gt["owasp_expected"])
+    assert scoring.score([], gt, ["sast"]).expected_detectable == 4

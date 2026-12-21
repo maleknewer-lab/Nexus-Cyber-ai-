@@ -1,4 +1,4 @@
-# Nexus Cyber-AI — Phase 1 dependencies
+# Nexus Cyber-AI — dependencies
 #
 # The framework is Python 3.11+. Phase 1 needs only the recon + scope stack.
 # Heavier integrations (semgrep, OWASP ZAP, nuclei, trivy) arrive in later
@@ -8,6 +8,13 @@ pyyaml>=6.0          # scope.yaml parsing
 requests>=2.31       # web recon (HTTP)
 python-nmap>=0.7.1   # network recon (requires the `nmap` binary installed)
 semgrep>=1.60        # SAST static analysis (provides the `semgrep` binary)
+
+# --- External tools (not pip packages; each module degrades gracefully if absent) ---
+# DAST: nuclei      https://github.com/projectdiscovery/nuclei
+#       OWASP ZAP   via Docker (ghcr.io/zaproxy/zaproxy:stable) or a local install
+#                   with its packaged scan scripts (zap-baseline.py / zap-full-scan.py)
+# SCA:  npm         (ships with Node.js) for `npm audit`
+#       osv-scanner https://google.github.io/osv-scanner/
 
 # --- dev / test (optional) ---
 pytest>=8.0

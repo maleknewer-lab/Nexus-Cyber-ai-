@@ -66,3 +66,13 @@ def test_sorted_open_before_suppressed():
 def test_analyze_results_mapping():
     res = analyze_results({"app": [mk("SQLi"), mk("SQLi")]})
     assert len(res["app"]) == 1
+
+
+def test_url_locations_are_not_path_suppressed():
+    from core.finding import Finding, FindingStatus, OwaspCategory, Severity
+    from modules.analysis import AnalysisLayer
+
+    f = Finding(title="XSS", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION,
+                target="t", source_module="dast", location="http://127.0.0.1:3000/test/build/x")
+    out = AnalysisLayer().analyze([f])
+    assert out[0].status == FindingStatus.OPEN

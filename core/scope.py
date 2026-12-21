@@ -57,7 +57,10 @@ class Target:
         its host matches ``hosts`` or it starts with one of these base URLs.
     code_path:
         Local filesystem path to the target's source code (used by the SAST
-        module). Only a path you own and declared here is scanned.
+        and SCA modules). Only a path you own and declared here is scanned.
+    allow_active_scan:
+        Opt-in for intrusive DAST (ZAP active scan, i.e. attack payloads).
+        Defaults to ``False`` — fail-closed: without it only passive DAST runs.
     description / owner / notes:
         Free-form metadata for the report and the audit trail.
     """
@@ -67,6 +70,7 @@ class Target:
     hosts: List[str] = field(default_factory=list)
     urls: List[str] = field(default_factory=list)
     code_path: Optional[str] = None
+    allow_active_scan: bool = False
     description: str = ""
     owner: str = ""
     notes: str = ""
@@ -148,6 +152,8 @@ class Scope:
                 hosts=[str(h) for h in entry.get("hosts", []) or []],
                 urls=[str(u) for u in entry.get("urls", []) or []],
                 code_path=(str(entry["code_path"]) if entry.get("code_path") else None),
+                # Only a literal YAML `true` opts in; strings like "yes" do not.
+                allow_active_scan=entry.get("allow_active_scan") is True,
                 description=str(entry.get("description", "")),
                 owner=str(entry.get("owner", "")),
                 notes=str(entry.get("notes", "")),

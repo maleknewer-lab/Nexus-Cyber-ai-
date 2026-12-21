@@ -1,7 +1,7 @@
 """
 Analysis layer — initial findings post-processing.
 
-Scanner modules (Recon, SAST, and later DAST) emit raw findings. This layer
+Scanner modules (Recon, SAST, DAST, SCA) emit raw findings. This layer
 takes the aggregated list for a target and:
 
 1. **De-duplicates** findings that describe the same issue at the same place
@@ -95,6 +95,10 @@ class AnalysisLayer:
             f.evidence["suppressed_reason"] = "rule in suppress list"
             return f
         loc = (f.location or "").replace("\\", "/")
+        if loc.lower().startswith(("http://", "https://")):
+            # DAST findings are URLs, not source paths: a route like /build/ or
+            # /test/ on a live app is first-party and must not be suppressed.
+            return f
         for frag in self.suppress_paths:
             if frag in loc:
                 f.status = FindingStatus.FALSE_POSITIVE

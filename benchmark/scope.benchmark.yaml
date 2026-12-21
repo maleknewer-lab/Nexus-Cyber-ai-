@@ -23,4 +23,6 @@ targets:
       - "http://127.0.0.1:3000"
     # Source checkout for SAST (relative to repo root). Run fetch_target_source.sh first.
     code_path: "benchmark/target-src"
+    # Local deliberately-vulnerable container: active ZAP scanning is allowed.
+    allow_active_scan: true
     notes: "Isolated local training target only. Never point at a real deployment."

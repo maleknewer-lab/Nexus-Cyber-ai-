@@ -1,0 +1,369 @@
+"""
+DAST module — dynamic testing of a running web app via OWASP ZAP and nuclei.
+
+Both scanners are driven as external tools and their JSON output is mapped onto
+the unified :class:`~core.finding.Finding` schema:
+
+* **OWASP ZAP** — the official packaged scans (``zap-baseline.py`` for passive,
+  ``zap-full-scan.py`` for active) write a JSON report (``-J``). ZAP is run from
+  a local install if its scripts are on ``PATH``, otherwise from the official
+  Docker image with host networking.
+* **nuclei** — template scanner, run with ``-jsonl`` (one JSON object per line).
+  Interactsh (external out-of-band callbacks) is disabled and ``dos`` templates
+  are excluded.
+
+Safety
+------
+* The orchestrator authorizes the target; this module re-checks **every base
+  URL** with ``scope.authorize`` right before launching a scanner (fail-closed).
+* Results are post-filtered: any alert/match on a URL outside the target's
+  scope (e.g. after a redirect or a crawl that wandered off) is dropped and
+  logged, never reported as in-scope.
+* **Passive by default.** ZAP's active scan sends attack payloads, so it runs
+  only when BOTH the caller asks for it (option ``active=True`` / CLI
+  ``--dast-active``) AND the target opts in with ``allow_active_scan: true`` in
+  scope.yaml. Otherwise the passive baseline runs.
+* Degrades gracefully: a missing tool or failed run becomes an informational
+  diagnostic finding instead of crashing the pipeline.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+
+from core.finding import Finding, FindingStatus, OwaspCategory, Severity
+from core.module_base import Module
+from core.owasp_map import owasp_from_cwes, owasp_from_tags
+from core.scope import Scope, Target, TargetType
+
+_ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+_ZAP_BASELINE = "zap-baseline.py"
+_ZAP_FULL = "zap-full-scan.py"
+
+# ZAP riskcode -> Severity. (ZAP has no "critical".)
+_ZAP_RISK = {"0": Severity.INFO, "1": Severity.LOW, "2": Severity.MEDIUM, "3": Severity.HIGH}
+
+_NUCLEI_SEVERITY = {
+    "info": Severity.INFO,
+    "low": Severity.LOW,
+    "medium": Severity.MEDIUM,
+    "high": Severity.HIGH,
+    "critical": Severity.CRITICAL,
+}
+
+# How many affected instances (URLs) to keep as evidence per ZAP alert.
+_MAX_INSTANCES = 10
+
+
+def _strip_html(text: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", text or "")
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def _as_list(value) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if v is not None and str(v).strip()]
+    return [str(value)]
+
+
+def _in_scope(scope: Scope, target: Target, url: str) -> bool:
+    return bool(url) and scope.is_authorized(target.name, url)
+
+
+# ---------------------------------------------------------------------------
+# Parsers — pure functions, unit-tested with canned tool output.
+# ---------------------------------------------------------------------------
+
+def parse_zap_json(
+    data: Dict[str, Any], target: Target, scope: Scope, module_name: str = "dast",
+) -> List[Finding]:
+    """Map a ZAP JSON report (``-J``) to Findings; drops out-of-scope instances."""
+    findings: List[Finding] = []
+    for site in data.get("site", []) or []:
+        site_name = str(site.get("@name", ""))
+        for alert in site.get("alerts", []) or []:
+            instances = alert.get("instances", []) or []
+            in_scope = [i for i in instances if _in_scope(scope, target, str(i.get("uri", "")))]
+            if instances and not in_scope:
+                continue  # every affected URL is out of scope -> not ours to report
+            if not instances and not _in_scope(scope, target, site_name):
+                continue
+
+            cweid = alert.get("cweid")
+            plugin = str(alert.get("pluginid", ""))
+            title = str(alert.get("alert") or alert.get("name") or f"ZAP alert {plugin}")
+            confidence = str(alert.get("confidence", ""))
+            location = str(in_scope[0].get("uri")) if in_scope else site_name
+
+            tags = ["zap", f"zap-plugin-{plugin}"]
+            if cweid not in (None, "", "-1", -1, "0", 0):
+                tags.append(f"CWE-{cweid}")
+            if alert.get("wascid") not in (None, "", "-1", "0"):
+                tags.append(f"WASC-{alert.get('wascid')}")
+
+            references = [
+                u for u in re.findall(r"https?://[^\s<>\"]+", str(alert.get("reference", "")))
+            ]
+
+            findings.append(Finding(
+                title=title[:200],
+                severity=_ZAP_RISK.get(str(alert.get("riskcode", "")), Severity.INFO),
+                owasp_category=owasp_from_cwes([cweid]),
+                target=target.name,
+                source_module=module_name,
+                # ZAP confidence "0" means a user already marked it a false positive.
+                status=FindingStatus.FALSE_POSITIVE if confidence == "0" else FindingStatus.OPEN,
+                description=_strip_html(str(alert.get("desc", ""))),
+                evidence={
+                    "tool": "zap",
+                    "check_id": f"zap-{plugin}",
+                    "confidence": {"1": "low", "2": "medium", "3": "high", "4": "confirmed"}.get(confidence, confidence),
+                    "instance_count": len(in_scope),
+                    "instances": [
+                        {k: i.get(k) for k in ("uri", "method", "param", "attack", "evidence") if i.get(k)}
+                        for i in in_scope[:_MAX_INSTANCES]
+                    ],
+                },
+                location=location,
+                remediation=_strip_html(str(alert.get("solution", ""))) or None,
+                references=references,
+                tags=tags,
+            ))
+    return findings
+
+
+def parse_nuclei_jsonl(
+    lines: Iterable[str], target: Target, scope: Scope, module_name: str = "dast",
+) -> List[Finding]:
+    """Map nuclei ``-jsonl`` output to Findings; drops out-of-scope matches."""
+    findings: List[Finding] = []
+    for line in lines:
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        matched = str(result.get("matched-at") or result.get("url") or result.get("host") or "")
+        if not _in_scope(scope, target, matched):
+            continue
+
+        info = result.get("info", {}) or {}
+        classification = info.get("classification", {}) or {}
+        template_id = str(result.get("template-id", "nuclei-template"))
+        tags = _as_list(info.get("tags"))
+        cwes = _as_list(classification.get("cwe-id"))
+        cves = _as_list(classification.get("cve-id"))
+
+        owasp = owasp_from_cwes(cwes)
+        if owasp == OwaspCategory.UNMAPPED:
+            owasp = OwaspCategory.A06_VULNERABLE_COMPONENTS if cves else owasp_from_tags(tags)
+
+        cvss = classification.get("cvss-score")
+        try:
+            cvss = float(cvss) if cvss not in (None, "") else None
+        except (TypeError, ValueError):
+            cvss = None
+
+        name = str(info.get("name") or template_id)
+        if result.get("matcher-name"):
+            name = f"{name} [{result['matcher-name']}]"
+
+        findings.append(Finding(
+            title=name[:200],
+            severity=_NUCLEI_SEVERITY.get(str(info.get("severity", "")).lower(), Severity.INFO),
+            owasp_category=owasp,
+            target=target.name,
+            source_module=module_name,
+            description=str(info.get("description", "")).strip(),
+            evidence={
+                "tool": "nuclei",
+                "check_id": template_id,
+                "type": result.get("type"),
+                "matcher": result.get("matcher-name"),
+                "extracted": (result.get("extracted-results") or [])[:10],
+                "curl": (result.get("curl-command") or "")[:1000] or None,
+            },
+            location=matched,
+            remediation=(str(info.get("remediation")).strip() or None) if info.get("remediation") else None,
+            references=_as_list(info.get("reference")),
+            cvss_score=cvss,
+            tags=["nuclei", template_id] + [c.upper() for c in cves] + [c.upper() for c in cwes] + tags,
+        ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Module
+# ---------------------------------------------------------------------------
+
+class DastModule(Module):
+    """
+    Options
+    -------
+    tools:          subset of ``["zap", "nuclei"]`` (default: both).
+    active:         request ZAP's active scan (also needs ``allow_active_scan``
+                    on the target in scope.yaml). Default False.
+    zap_docker_image: image used when ZAP is not installed locally.
+    zap_minutes:    spider duration for ZAP (``-m``), default 5.
+    nuclei_templates / nuclei_tags / nuclei_severity: passed to nuclei.
+    nuclei_rate_limit: requests/second for nuclei, default 50.
+    timeout:        per-tool timeout in seconds, default 3600.
+    """
+
+    name = "dast"
+    supported_types = (TargetType.WEB,)
+
+    def run(self, target: Target, scope: Scope) -> List[Finding]:
+        if not target.urls:
+            return [self._info(
+                target, "DAST skipped: no urls",
+                f"Target {target.name!r} declares no `urls` in scope.yaml, so "
+                "there is nothing to scan dynamically.",
+            )]
+
+        tools = [t.lower() for t in self.options.get("tools", ["zap", "nuclei"])]
+        findings: List[Finding] = []
+        for base_url in target.urls:
+            # Fail-closed: re-authorize the exact URL right before scanning it.
+            # A ScopeError here propagates and aborts the run (safety stop).
+            scope.authorize(target.name, base_url)
+            if "zap" in tools:
+                findings.extend(self._zap(target, scope, base_url))
+            if "nuclei" in tools:
+                findings.extend(self._nuclei(target, scope, base_url))
+        return findings
+
+    # ---- ZAP ----------------------------------------------------------
+
+    def active_scan_allowed(self, target: Target) -> bool:
+        return bool(self.options.get("active")) and bool(target.allow_active_scan)
+
+    def _zap(self, target: Target, scope: Scope, base_url: str) -> List[Finding]:
+        active = self.active_scan_allowed(target)
+        if self.options.get("active") and not target.allow_active_scan:
+            self.log.warning(
+                "Active scan requested but target %r lacks allow_active_scan: true; "
+                "running passive baseline only.", target.name,
+            )
+        try:
+            data = self._run_zap(base_url, active)
+        except FileNotFoundError as exc:
+            return [self._info(target, "DAST dependency missing: OWASP ZAP", str(exc), base_url)]
+        except Exception as exc:  # noqa: BLE001
+            return [self._info(target, "ZAP run failed", str(exc), base_url)]
+        findings = parse_zap_json(data, target, scope, self.name)
+        for f in findings:
+            f.evidence["scan_mode"] = "active" if active else "passive"
+        return findings
+
+    def _zap_command(self, base_url: str, active: bool, workdir: Path, report: str) -> List[str]:
+        script = _ZAP_FULL if active else _ZAP_BASELINE
+        args = ["-t", base_url, "-J", report, "-m", str(int(self.options.get("zap_minutes", 5))), "-I"]
+        if shutil.which(script):
+            return [script] + args
+        if shutil.which("docker"):
+            image = self.options.get("zap_docker_image", _ZAP_IMAGE)
+            return [
+                "docker", "run", "--rm", "--network", "host",
+                "-v", f"{workdir}:/zap/wrk:rw", image, script,
+            ] + args
+        raise FileNotFoundError(
+            "Neither ZAP's packaged scan scripts nor docker are available. Install "
+            f"docker (ZAP runs from {_ZAP_IMAGE}) or OWASP ZAP with its scan scripts."
+        )
+
+    # Isolated so tests can monkeypatch it without launching ZAP.
+    def _run_zap(self, base_url: str, active: bool) -> Dict[str, Any]:
+        report = "zap-report.json"
+        with tempfile.TemporaryDirectory(prefix="nexus-zap-") as tmp:
+            workdir = Path(tmp)
+            os.chmod(workdir, 0o777)  # the ZAP container runs as a non-root user
+            cmd = self._zap_command(base_url, active, workdir, report)
+            self.log.info("Running: %s", " ".join(cmd))
+            proc = subprocess.run(
+                cmd, cwd=workdir, capture_output=True, text=True,
+                timeout=float(self.options.get("timeout", 3600)),
+            )
+            # ZAP exits non-zero when it finds warnings/failures; read the report regardless.
+            for candidate in (workdir / report, Path("/zap/wrk") / report):
+                if candidate.is_file():
+                    return json.loads(candidate.read_text(encoding="utf-8"))
+            raise RuntimeError(
+                f"ZAP produced no report (exit {proc.returncode}): "
+                f"{(proc.stderr or proc.stdout).strip()[-500:]}"
+            )
+
+    # ---- nuclei -------------------------------------------------------
+
+    def _nuclei(self, target: Target, scope: Scope, base_url: str) -> List[Finding]:
+        if shutil.which("nuclei") is None:
+            return [self._info(
+                target, "DAST dependency missing: nuclei",
+                "The nuclei binary is not installed. See "
+                "https://github.com/projectdiscovery/nuclei#install-nuclei",
+                base_url,
+            )]
+        try:
+            lines = self._run_nuclei(base_url)
+        except Exception as exc:  # noqa: BLE001
+            return [self._info(target, "nuclei run failed", str(exc), base_url)]
+        return parse_nuclei_jsonl(lines, target, scope, self.name)
+
+    def _nuclei_command(self, base_url: str) -> List[str]:
+        cmd = [
+            "nuclei", "-u", base_url, "-jsonl", "-silent",
+            "-no-interactsh",            # no external OAST callbacks
+            "-disable-update-check",
+            "-etags", "dos",             # never run denial-of-service templates
+            "-rate-limit", str(int(self.options.get("nuclei_rate_limit", 50))),
+        ]
+        for tpl in _as_list(self.options.get("nuclei_templates")):
+            cmd += ["-t", tpl]
+        if self.options.get("nuclei_tags"):
+            cmd += ["-tags", ",".join(_as_list(self.options["nuclei_tags"]))]
+        if self.options.get("nuclei_severity"):
+            cmd += ["-severity", ",".join(_as_list(self.options["nuclei_severity"]))]
+        return cmd
+
+    # Isolated so tests can monkeypatch it without launching nuclei.
+    def _run_nuclei(self, base_url: str) -> List[str]:
+        cmd = self._nuclei_command(base_url)
+        self.log.info("Running: %s", " ".join(cmd))
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True,
+            timeout=float(self.options.get("timeout", 3600)),
+        )
+        if proc.returncode != 0 and not proc.stdout.strip():
+            raise RuntimeError(proc.stderr.strip()[-500:] or f"nuclei exited {proc.returncode}")
+        return proc.stdout.splitlines()
+
+    # ---- helpers ------------------------------------------------------
+
+    def _info(self, target: Target, title: str, description: str,
+              location: Optional[str] = None) -> Finding:
+        return Finding(
+            title=title,
+            severity=Severity.INFO,
+            owasp_category=OwaspCategory.UNMAPPED,
+            target=target.name,
+            source_module=self.name,
+            description=description,
+            location=location,
+            tags=["dast", "diagnostic"],
+        )
+

@@ -11,6 +11,9 @@ Scores a framework run against the ground-truth OWASP categories:
   false positives (a proxy for noise reduction quality).
 * **unexpected_open** — open findings whose OWASP category is not in the
   expected set (informational; category-level, so not strict precision).
+* **detected_by** — for each detected category, which modules surfaced it,
+  plus a per-module tally, so each phase's contribution is visible
+  (e.g. how much DAST and SCA added over SAST alone).
 
 Kept separate from the runner so it is unit-testable without a live target.
 """
@@ -33,6 +36,10 @@ class BenchmarkResult:
     unexpected_open: List[str] = field(default_factory=list)
     total_open: int = 0
     suppressed_false_positives: int = 0
+    #: category -> sorted module names that surfaced it (detected categories only)
+    detected_by: Dict[str, List[str]] = field(default_factory=dict)
+    #: module -> number of open findings it produced
+    open_by_module: Dict[str, int] = field(default_factory=dict)
 
     @property
     def detection_rate(self) -> float:
@@ -51,6 +58,8 @@ class BenchmarkResult:
             "total_open_findings": self.total_open,
             "suppressed_false_positives": self.suppressed_false_positives,
             "detection_rate": round(self.detection_rate, 3),
+            "detected_by": {k: self.detected_by[k] for k in sorted(self.detected_by)},
+            "open_by_module": dict(sorted(self.open_by_module.items())),
         }
 
 
@@ -81,6 +90,13 @@ def score(
     missed = sorted(expected_detectable - open_categories)
     unexpected = sorted(open_categories - expected_all)
 
+    detected_by: Dict[str, Set[str]] = {c: set() for c in detected}
+    open_by_module: Dict[str, int] = {}
+    for f in open_findings:
+        open_by_module[f.source_module] = open_by_module.get(f.source_module, 0) + 1
+        if f.owasp_category.value in detected_by:
+            detected_by[f.owasp_category.value].add(f.source_module)
+
     return BenchmarkResult(
         active_modules=list(active_modules),
         expected_total=len(expected_all),
@@ -90,6 +106,8 @@ def score(
         unexpected_open=unexpected,
         total_open=len(open_findings),
         suppressed_false_positives=suppressed,
+        detected_by={k: sorted(v) for k, v in detected_by.items()},
+        open_by_module=open_by_module,
     )
 
 
@@ -108,9 +126,15 @@ def format_report(result: BenchmarkResult) -> str:
         "",
         "Detected categories:",
     ]
-    lines += [f"  + {c}" for c in result.detected] or ["  (none)"]
+    lines += [
+        f"  + {c}" + (f"  [{', '.join(result.detected_by.get(c, []))}]" if result.detected_by.get(c) else "")
+        for c in result.detected
+    ] or ["  (none)"]
     lines += ["", "Missed (detectable but not surfaced):"]
     lines += [f"  - {c}" for c in result.missed] or ["  (none)"]
+    if result.open_by_module:
+        lines += ["", "Open findings by module:"]
+        lines += [f"  {m:<6}: {n}" for m, n in sorted(result.open_by_module.items())]
     if result.unexpected_open:
         lines += ["", "Open findings outside the expected set (review):"]
         lines += [f"  ? {c}" for c in result.unexpected_open]

@@ -10,9 +10,9 @@ within the legal/ethical boundaries defined in [`docs/DESIGN.md`](docs/DESIGN.md
 > marked `authorized: true`. Scope is enforced **in code** (fail-closed), not
 > just by convention.
 
-## Status — Phases 1–2
+## Status — Phases 1–3
 
-Foundation + static analysis from the roadmap:
+Foundation, static analysis, dependency scanning and DAST from the roadmap:
 
 - **Orchestrator + CLI** — reads `scope.yaml`, runs modules in order, and
   refuses any target not explicitly in scope.
@@ -31,16 +31,28 @@ Foundation + static analysis from the roadmap:
   known false positives (vendored/generated/test paths, user-listed rule ids) by
   marking them `false_positive`, and assigns a rough CVSS score. Conservative:
   never raises severity, never deletes a finding.
+- **SCA module** (`modules/sca.py`) — dependency scanning for OWASP **A06**:
+  `npm audit` per `package.json` (run on a temp copy; a lockfile is generated
+  there with `--ignore-scripts` if the project has none) and `osv-scanner`.
+  Advisories reported by both tools are merged.
+- **DAST module** (`modules/dast.py`) — **OWASP ZAP** packaged scans (local
+  scripts or the official Docker image) and **nuclei** against the target's
+  authorized `urls`. Every base URL is re-authorized before a scan and any
+  result on an out-of-scope URL is dropped. **Passive by default**: ZAP's
+  active scan runs only with `--dast-active` *and* `allow_active_scan: true` on
+  the target. nuclei runs with interactsh disabled and `dos` templates excluded.
+- **CWE → OWASP mapping** (`core/owasp_map.py`) shared by DAST/SCA.
 - **Minimal reporter** — JSON report + console summary.
+- **Benchmark** (`benchmark/`) — OWASP Juice Shop + ground truth + scoring.
 
-Later phases add DAST (ZAP + nuclei), a richer Reporter, and the Knowledge
-Base — they slot into the existing pipeline without restructuring.
+Later phases add a richer Reporter and the Knowledge Base — they slot into the
+existing pipeline without restructuring.
 
 ## Layout
 
 ```
 core/            # finding schema, scope enforcement, module base, orchestrator
-modules/         # recon.py, sast.py, analysis.py (dast lands here next phase)
+modules/         # recon.py, sast.py, sca.py, dast.py, analysis.py
 reporting/       # JSON + console reporter
 scope/           # scope.example.yaml  (copy to scope.yaml and edit)
 knowledge_base/  # reserved for phase 4
@@ -55,6 +67,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 # Network recon also needs the nmap binary: e.g. `apt install nmap`.
 # SAST needs semgrep (installed via requirements.txt; `semgrep --version` to verify).
+# SCA needs npm (Node.js) and/or osv-scanner. DAST needs nuclei and OWASP ZAP
+# (or Docker, to run ZAP from ghcr.io/zaproxy/zaproxy:stable). Missing tools are
+# reported as info findings, not crashes.
 ```
 
 ## Usage
@@ -72,13 +87,17 @@ pip install -r requirements.txt
    python nexus_cli.py --scope scope/scope.yaml --list
    ```
 
-3. Run recon and write a JSON report:
+3. Run the pipeline (recon → SAST → SCA → DAST) and write a JSON report:
 
    ```bash
    python nexus_cli.py --scope scope/scope.yaml --report out/findings.json -v
    ```
 
-   Scan a single target: `--target xpark-staging`.
+   - Scan a single target: `--target xpark-staging`.
+   - Static only (no traffic to the app): `--skip-module recon --skip-module dast`.
+   - ZAP active scan (attack payloads) for targets that opt in with
+     `allow_active_scan: true`: `--dast-active`.
+   - Restrict tools: `--dast-tool nuclei`, `--sca-tool osv-scanner`.
 
 ## Testing
 

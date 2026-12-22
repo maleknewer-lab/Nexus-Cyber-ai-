@@ -20,6 +20,7 @@ import logging
 from typing import Callable, Dict, List, Optional, Sequence
 
 from core.finding import Finding
+from core.fingerprint import is_diagnostic
 from core.module_base import Module
 from core.scope import Scope, ScopeError, Target
 
@@ -37,6 +38,10 @@ class Orchestrator:
     An optional ``on_progress(target_name, module_name, state, count)`` callback
     is told when each module changes state: ``running``, ``done`` (with its
     number of findings), ``failed`` or ``skipped``.
+
+    ``coverage`` records, per target, which tools really ran and with what reach
+    (see :meth:`core.module_base.Module.coverage`); ``failed`` lists the modules
+    that crashed, as ``"target: MODULE"``.
     """
 
     def __init__(
@@ -49,6 +54,8 @@ class Orchestrator:
         self.scope = scope
         self.modules = list(modules)
         self.analysis = analysis
+        self.coverage: Dict[str, Dict[str, List[str]]] = {}
+        self.failed: List[str] = []
         self._progress = on_progress or (lambda target, module, state, count: None)
 
     def run_target(self, target_name: str) -> List[Finding]:
@@ -65,6 +72,7 @@ class Orchestrator:
         log.info("Target %r authorized (type=%s)", target.name, target.type.value)
 
         findings: List[Finding] = []
+        coverage: Dict[str, List[str]] = {}
         for module in self.modules:
             if not module.supports(target):
                 log.info(
@@ -79,15 +87,16 @@ class Orchestrator:
                 module_findings = module.run(target, self.scope)
             except ScopeError:
                 # A scope violation inside a module is a safety stop — re-raise.
-                self._progress(target.name, module.name, "failed", 0)
+                self._fail(target, module)
                 raise
             except Exception as exc:  # noqa: BLE001 - isolate module failures
                 log.exception("Module %r failed on %r: %s", module.name, target.name, exc)
-                self._progress(target.name, module.name, "failed", 0)
+                self._fail(target, module)
                 continue
             log.info("Module %r produced %d finding(s)", module.name, len(module_findings))
             self._progress(target.name, module.name, "done", len(module_findings))
             findings.extend(module_findings)
+            coverage.update(_covered(module, target, module_findings))
 
         if self.analysis is not None:
             before = len(findings)
@@ -95,7 +104,13 @@ class Orchestrator:
             log.info("Analysis layer: %d -> %d finding(s) for %r",
                      before, len(findings), target.name)
 
+        # Only now: an aborted target returns no findings, so it covered nothing.
+        self.coverage[target.name] = coverage
         return findings
+
+    def _fail(self, target: Target, module: Module) -> None:
+        self.failed.append(f"{target.name}: {module.name.upper()}")
+        self._progress(target.name, module.name, "failed", 0)
 
     def run(self, target_names: Optional[Sequence[str]] = None) -> Dict[str, List[Finding]]:
         """
@@ -116,3 +131,15 @@ class Orchestrator:
         for name in names:
             results[name] = self.run_target(name)
         return results
+
+
+def _covered(module: Module, target: Target, findings: List[Finding]) -> Dict[str, List[str]]:
+    """``module.coverage`` minus the tools its diagnostics report as not run."""
+    tools = dict(module.coverage(target))
+    for f in filter(is_diagnostic, findings):
+        missing = [t[len("tool:"):] for t in f.tags if t.startswith("tool:")]
+        if not missing:
+            return {}
+        for tool in missing:
+            tools.pop(tool, None)
+    return tools

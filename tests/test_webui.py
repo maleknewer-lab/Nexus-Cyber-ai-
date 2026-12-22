@@ -81,7 +81,7 @@ def body(scope_file, **over):
 
 # ---- access control ------------------------------------------------------
 
-@pytest.mark.parametrize("path", ["/api/scopes", "/api/scope?path=x", "/api/run", "/api/report"])
+@pytest.mark.parametrize("path", ["/api/scopes", "/api/scope?path=x", "/api/run", "/api/scans", "/api/scans/x", "/api/scans/x/json"])
 def test_api_needs_token(client, path):
     assert client.get(path, headers={"X-Nexus-Token": "wrong"}).status_code == 403
 
@@ -134,7 +134,6 @@ def test_bad_scope_file_is_a_clean_error(client, tmp_path, content):
 # ---- runs ----------------------------------------------------------------
 
 def test_full_run_and_report(client, runs, pipeline, scope_file):
-    assert client.get("/api/report").status_code == 409
     res = client.post("/api/run", json=body(scope_file, targets=["web1", "web2"], modules=["dast", "recon"]))
     assert res.status_code == 202
     runs.wait(5)
@@ -146,7 +145,7 @@ def test_full_run_and_report(client, runs, pipeline, scope_file):
     assert any("fake scan of web1" in line for line in run["log"])
     assert client.get("/api/run", params={"since": run["log_next"]}).json()["run"]["log"] == []
 
-    report = client.get("/api/report").json()
+    report = client.get(f"/api/scans/{run['id']}/json").json()
     assert set(report) == {"web1", "web2"}
     assert report["web1"][0]["severity"] == "high"
     assert report["web1"][0]["cvss_score"] is not None  # analysis layer ran
@@ -180,7 +179,7 @@ def test_only_one_run_at_a_time(client, runs, pipeline, scope_file):
     try:
         assert client.post("/api/run", json=body(scope_file)).status_code == 202
         assert client.post("/api/run", json=body(scope_file)).status_code == 409
-        assert client.get("/api/report").status_code == 409
+        assert client.get(f"/api/scans/{runs.current.record.id}").status_code == 404
     finally:
         gate.set()
     runs.wait(5)
@@ -213,3 +212,67 @@ def test_active_scan_stays_gated_by_scope(client, runs, monkeypatch, scope_file)
     client.post("/api/run", json=body(scope_file, targets=["web1", "web2"], modules=["dast"], active=True))
     runs.wait(5)
     assert seen == [("http://localhost:1", True), ("http://localhost:2", False)]
+
+
+# ---- history, report and false positives ---------------------------------
+
+def scan_once(client, runs, scope_file, **over):
+    client.post("/api/run", json=body(scope_file, **over))
+    runs.wait(5)
+    return client.get("/api/run").json()["run"]["id"]
+
+
+def test_scans_are_recorded_and_compared(client, runs, pipeline, scope_file):
+    first = scan_once(client, runs, scope_file)
+    assert client.get(f"/api/scans/{first}").json()["diff"] is None
+    second = scan_once(client, runs, scope_file)
+    assert [s["id"] for s in client.get("/api/scans").json()["scans"]] == [second, first]
+
+    data = client.get(f"/api/scans/{second}").json()
+    assert data["base"] == first
+    assert data["diff"]["counts"]["persisting"] == 1
+    assert data["findings"][0]["change"] == "persisting"
+    assert data["kb"][data["findings"][0]["kb"]]["fix"]
+    assert client.get(f"/api/scans/{second}", params={"base": "none"}).json()["diff"] is None
+    assert client.get(f"/api/scans/{second}", params={"base": "../x"}).status_code == 404
+    # A new server process still knows both scans.
+    assert len(RunManager().history.list()) == 2
+
+
+def test_false_positive_carries_over_to_the_next_scan(client, runs, pipeline, scope_file):
+    first = scan_once(client, runs, scope_file)
+    fp = client.get(f"/api/scans/{first}").json()["findings"][0]["fingerprint"]
+    url = f"/api/scans/{first}/false-positives"
+    assert client.post(url, json={"fingerprint": "nope"}).status_code == 404
+    assert client.post(url, json={"fingerprint": fp}, headers={"X-Nexus-Token": ""}).status_code == 403
+    assert client.post(url, json={"fingerprint": fp, "reason": "test page"}).status_code == 201
+
+    second = scan_once(client, runs, scope_file)
+    finding = client.get(f"/api/scans/{second}").json()["findings"][0]
+    assert (finding["status"], finding["user_mark"]) == ("false_positive", True)
+
+    assert client.delete(f"/api/false-positives/{fp}").status_code == 204
+    assert client.delete(f"/api/false-positives/{fp}").status_code == 404
+    assert client.get(f"/api/scans/{second}").json()["findings"][0]["status"] == "open"
+
+
+def test_report_link_works_without_header_but_only_as_signed(client, runs, pipeline, scope_file):
+    first = scan_once(client, runs, scope_file)
+    second = scan_once(client, runs, scope_file)
+    link = client.get(f"/api/scans/{second}").json()["report_url"]
+    del client.headers["X-Nexus-Token"]
+
+    page = client.get(link)
+    assert page.status_code == 200 and "&lt;b&gt;x&lt;/b&gt;" in page.text
+    assert "attachment" in client.get(link + "&download=1").headers["content-disposition"]
+    assert client.get(link.replace(second, first, 1)).status_code == 403
+    assert client.get(link.replace(f"base={first}", "base=none")).status_code == 403
+    assert client.get(f"/report/{second}").status_code == 403
+
+
+def test_results_survive_a_failed_save(client, runs, pipeline, scope_file, monkeypatch):
+    monkeypatch.setattr("core.history.write_private", mock.Mock(side_effect=OSError("disk full")))
+    scan_id = scan_once(client, runs, scope_file)
+    assert client.get("/api/scans").json()["scans"] == []
+    assert len(client.get(f"/api/scans/{scan_id}").json()["findings"]) == 1
+    assert any("disk full" in line for line in client.get("/api/run").json()["run"]["log"])

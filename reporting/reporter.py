@@ -1,13 +1,9 @@
 """
-Minimal reporter for phase 1.
+JSON and console reporter (the HTML report is in ``html_report.py``).
 
 Turns the orchestrator's ``{target_name: [Finding, ...]}`` result into:
   * a JSON document (the canonical, machine-readable artifact), and
   * a short human-readable console summary grouped by severity.
-
-Later phases replace/extend this with OWASP-structured Markdown/HTML output and
-a persistent Knowledge Base; the unified Finding schema keeps that change
-localized to this layer.
 """
 
 from __future__ import annotations
@@ -27,11 +23,15 @@ def to_json(results: Dict[str, List[Finding]], indent: int = 2) -> str:
     return json.dumps(payload, indent=indent, ensure_ascii=False)
 
 
-def write_json(results: Dict[str, List[Finding]], path: str | Path) -> Path:
+def write_text(text: str, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(to_json(results), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     return path
+
+
+def write_json(results: Dict[str, List[Finding]], path: str | Path) -> Path:
+    return write_text(to_json(results), path)
 
 
 def summary(results: Dict[str, List[Finding]]) -> str:

@@ -10,9 +10,10 @@ within the legal/ethical boundaries defined in [`docs/DESIGN.md`](docs/DESIGN.md
 > marked `authorized: true`. Scope is enforced **in code** (fail-closed), not
 > just by convention.
 
-## Status — Phases 1–3
+## Status — Phases 1–4
 
-Foundation, static analysis, dependency scanning and DAST from the roadmap:
+Foundation, static analysis, dependency scanning, DAST, reporting and the
+knowledge base from the roadmap:
 
 - **Orchestrator + CLI** — reads `scope.yaml`, runs modules in order, and
   refuses any target not explicitly in scope.
@@ -44,21 +45,26 @@ Foundation, static analysis, dependency scanning and DAST from the roadmap:
 - **CWE → OWASP mapping** (`core/owasp_map.py`) shared by DAST/SCA.
 - **Local web UI** (`webui/`, `nexus_web.py`) — runs the same pipeline from the
   browser: pick targets and modules, follow progress, browse and export findings.
-- **Minimal reporter** — JSON report + console summary.
+- **HTML report** (`reporting/html_report.py`) — one self-contained file (Arabic),
+  ordered by OWASP category and severity, with evidence, explanation and fix for
+  each finding, and what changed since the previous scan. Also JSON + console.
+- **Scan history** (`core/history.py`) — every scan is recorded; two scans can be
+  compared: new, still present, fixed, not rechecked.
+- **False-positive marks** (`core/suppressions.py`) — mark a finding once and it
+  stays suppressed in later scans.
+- **Knowledge base** (`knowledge_base/entries.yaml`) — explanation, fix and Node.js
+  example per vulnerability type, matched by rule, CWE or OWASP category.
 - **Benchmark** (`benchmark/`) — OWASP Juice Shop + ground truth + scoring.
-
-Later phases add a richer Reporter and the Knowledge Base — they slot into the
-existing pipeline without restructuring.
 
 ## Layout
 
 ```
-core/            # finding schema, scope enforcement, module base, orchestrator
+core/            # finding schema, scope, orchestrator, scan history, false-positive marks
 modules/         # recon.py, sast.py, sca.py, dast.py, analysis.py
-reporting/       # JSON + console reporter
+reporting/       # HTML, JSON and console reports
 webui/           # local web UI (FastAPI + one HTML page)
 scope/           # scope.example.yaml  (copy to scope.yaml and edit)
-knowledge_base/  # reserved for phase 4
+knowledge_base/  # vulnerability explanations and fixes (entries.yaml)
 docs/            # DESIGN.md
 tests/           # unit tests — no live targets are contacted
 ```
@@ -119,8 +125,7 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
   requests that do not come from its own page.
 - The scope gates are the CLI's: `authorized: true`, listed targets only, and
   the active scan needs the toggle *and* `allow_active_scan: true` on the target.
-- One scan runs at a time. The page keeps the last one in memory only, so export
-  the report before you stop the server.
+- One scan runs at a time. Finished scans are kept in the scan history (below).
 
 ## Usage (command line)
 
@@ -148,6 +153,38 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
    - ZAP active scan (attack payloads) for targets that opt in with
      `allow_active_scan: true`: `--dast-active`.
    - Restrict tools: `--dast-tool nuclei`, `--sca-tool osv-scanner`.
+
+   - Write the HTML report: `--html out/report.html`.
+   - Leave the scan out of the history: `--no-history`.
+
+## History, comparison and false positives
+
+Each scan is saved in `~/.nexus-cyber-ai` (on Windows
+`C:\Users\<you>\.nexus-cyber-ai`), outside the repository because it describes
+weaknesses of your products. Change the folder with `NEXUS_DATA_DIR` or
+`--data-dir`. To delete a scan, delete its file in `history/`.
+
+The web UI lists earlier scans, compares, marks false positives and opens or
+downloads the report. The same from the command line:
+
+```bash
+python nexus_history.py list
+python nexus_history.py diff OLDER_SCAN latest
+python nexus_history.py report latest -o out/report.html
+python nexus_history.py findings latest              # shows fingerprints
+python nexus_history.py mark latest FINGERPRINT --reason "constant input"
+python nexus_history.py unmark FINGERPRINT
+```
+
+- Findings are recognized by rule, file and code, not by line number, so moving
+  code does not make an old finding look new.
+- **Fixed** means the same tool ran again with at least the same rules and URLs
+  and no longer reports it. Otherwise the finding is listed as **not rechecked**.
+  Keep `code_path` pointing at the same project folder: scanning only a
+  subfolder makes findings outside it look fixed.
+- A false-positive mark stops applying when the finding gets a higher severity,
+  appears more often in the same file, or affects a new URL.
+- Values of hard-coded secrets are masked in reports and in the history.
 
 ## Testing
 

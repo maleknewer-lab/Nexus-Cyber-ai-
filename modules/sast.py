@@ -21,10 +21,12 @@ Safety
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.finding import (
     Finding,
@@ -80,8 +82,42 @@ def _map_severity(result: Dict[str, Any]) -> Severity:
     return _SEVERITY_MAP.get(raw, Severity.MEDIUM)
 
 
+# Rules about secrets in code. Their snippet is masked: findings end up in
+# reports and in the scan history.
+_SECRET_CWE = re.compile(r"CWE-(?:259|321|522|798)\b", re.IGNORECASE)
+_STRING_BODY = re.compile(r"""(["'`])(?:\\.|(?!\1).)+\1""", re.DOTALL)
+# What semgrep prints instead of the code when it is not logged in.
+_NO_CODE = "requires login"
+
+
+def _matched_code(result: Dict[str, Any]) -> str:
+    """The matched source lines, read from the file when semgrep withholds them."""
+    code = str(result.get("extra", {}).get("lines") or "").strip()
+    if code and code != _NO_CODE:
+        return code
+    first = (result.get("start") or {}).get("line")
+    last = (result.get("end") or {}).get("line") or first
+    if not first:
+        return ""
+    try:
+        lines = Path(result.get("path", "")).read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return ""
+    return "\n".join(lines[first - 1:last]).strip()
+
+
+def _relative_path(path: str, root: Optional[str]) -> str:
+    """``path`` relative to the scanned folder, so moving the project changes nothing."""
+    if root:
+        try:
+            return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+        except (OSError, ValueError):
+            pass
+    return path.replace("\\", "/")
+
+
 def parse_semgrep_json(data: Dict[str, Any], target: Target, module_name: str = "sast") -> List[Finding]:
-    """Convert semgrep JSON output into unified Findings. Pure / side-effect free."""
+    """Convert semgrep JSON output into unified Findings."""
     findings: List[Finding] = []
     for result in data.get("results", []) or []:
         extra = result.get("extra", {}) or {}
@@ -102,6 +138,12 @@ def parse_semgrep_json(data: Dict[str, Any], target: Target, module_name: str = 
             elif val:
                 tags.append(str(val))
 
+        code = _matched_code(result)
+        # Identifies the code across scans, whatever its line or indentation.
+        code_hash = hashlib.sha256(" ".join(code.split()).encode("utf-8")).hexdigest()[:16] if code else None
+        if any(_SECRET_CWE.search(t) for t in tags):
+            code = _STRING_BODY.sub(r"\1***\1", code)
+
         findings.append(Finding(
             title=extra.get("message", result.get("check_id", "semgrep finding")).strip()[:200],
             severity=_map_severity(result),
@@ -112,7 +154,9 @@ def parse_semgrep_json(data: Dict[str, Any], target: Target, module_name: str = 
             description=extra.get("message", "").strip(),
             evidence={
                 "check_id": result.get("check_id"),
-                "code": (extra.get("lines") or "").strip()[:500],
+                "path": _relative_path(path, target.code_path),
+                "code": code[:500],
+                "code_hash": code_hash,
                 "confidence": metadata.get("confidence"),
             },
             location=location,
@@ -126,6 +170,9 @@ def parse_semgrep_json(data: Dict[str, Any], target: Target, module_name: str = 
 class SastModule(Module):
     name = "sast"
     supported_types = (TargetType.WEB, TargetType.MOBILE)
+
+    def coverage(self, target: Target) -> Dict[str, List[str]]:
+        return {"semgrep": list(self.options.get("configs", _DEFAULT_CONFIGS))}
 
     def run(self, target: Target, scope: Scope) -> List[Finding]:
         if not target.code_path:
@@ -158,7 +205,17 @@ class SastModule(Module):
             return [self._info(
                 target, "semgrep run failed", str(exc), location=str(code_path),
             )]
-        return parse_semgrep_json(data, target, self.name)
+        findings = parse_semgrep_json(data, target, self.name)
+        # E.g. an invalid rule file: semgrep then reports no results at all,
+        # which must not look like clean code.
+        errors = [e for e in data.get("errors") or [] if e.get("level") == "error"]
+        if errors:
+            findings.append(self._info(
+                target, "semgrep reported errors",
+                "; ".join(str(e.get("message") or e.get("long_msg") or e.get("type")) for e in errors)[:1000],
+                location=str(code_path),
+            ))
+        return findings
 
     # Isolated so tests can monkeypatch it without invoking the binary.
     def _run_semgrep(self, code_path: Path) -> Dict[str, Any]:

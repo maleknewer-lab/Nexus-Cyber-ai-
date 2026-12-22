@@ -89,3 +89,33 @@ def test_no_code_path_degrades_gracefully():
     assert len(findings) == 1
     assert "no code_path" in findings[0].title.lower()
     assert findings[0].severity == Severity.INFO
+
+
+def test_code_is_read_from_file_when_semgrep_withholds_it(tmp_path):
+    (tmp_path / "src").mkdir()
+    source = tmp_path / "src" / "a.js"
+    source.write_text("// one\n  const password = \"hunter2 it's\";\n", encoding="utf-8")
+    target = web_target_scope(tmp_path, tmp_path).authorize("app")
+
+    def finding(line, cwe):
+        return parse_semgrep_json({"results": [{
+            "check_id": "r", "path": str(source), "start": {"line": line}, "end": {"line": line},
+            "extra": {"message": "m", "lines": "requires login", "metadata": {"cwe": [cwe]}},
+        }]}, target)[0]
+
+    plain, secret = finding(2, "CWE-79"), finding(2, "CWE-798: Hard-coded Credentials")
+    assert plain.evidence["code"] == "const password = \"hunter2 it's\";"
+    assert secret.evidence["code"] == 'const password = "***";'
+    assert plain.evidence["path"] == "src/a.js"
+    # Same code further down keeps its hash.
+    source.write_text("\n\n\nconst password = \"hunter2 it's\";\n", encoding="utf-8")
+    assert finding(4, "CWE-79").evidence["code_hash"] == plain.evidence["code_hash"]
+
+
+def test_semgrep_errors_are_reported_as_a_gap(tmp_path, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: name)
+    monkeypatch.setattr(SastModule, "_run_semgrep", lambda self, path: {
+        "results": [], "errors": [{"level": "error", "message": "invalid configuration"}, {"level": "warn"}]})
+    scope = web_target_scope(tmp_path, tmp_path)
+    finding, = SastModule().run(scope.authorize("app"), scope)
+    assert "diagnostic" in finding.tags and "invalid configuration" in finding.description

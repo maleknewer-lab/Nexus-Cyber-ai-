@@ -76,3 +76,9 @@ def test_url_locations_are_not_path_suppressed():
                 target="t", source_module="dast", location="http://127.0.0.1:3000/test/build/x")
     out = AnalysisLayer().analyze([f])
     assert out[0].status == FindingStatus.OPEN
+
+
+def test_folders_above_the_project_do_not_suppress():
+    f = mk("SQLi", location="C:\\build\\shop\\src\\db.js:1")
+    f.evidence["path"] = "src/db.js"
+    assert AnalysisLayer().analyze([f])[0].status == FindingStatus.OPEN

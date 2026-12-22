@@ -24,7 +24,7 @@ are missing, it records an informational finding instead of crashing.
 
 from __future__ import annotations
 
-from typing import List
+from typing import Dict, List
 from urllib.parse import urlparse
 
 from core.finding import (
@@ -222,6 +222,10 @@ class ReconModule(Module):
         return findings
 
     # ---- helpers ------------------------------------------------------
+
+    def coverage(self, target: Target) -> Dict[str, List[str]]:
+        ports = [f"ports:{self.options.get('ports', _DEFAULT_PORTS)}"] if target.type == TargetType.NETWORK else []
+        return {self.name: [*target.urls, *target.hosts, *ports]}
 
     def _tool_missing(self, target: Target, tool: str, how: str) -> Finding:
         return self._info(

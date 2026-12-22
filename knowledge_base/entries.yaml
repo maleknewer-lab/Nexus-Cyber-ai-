@@ -1,0 +1,604 @@
+# Knowledge base entries. See knowledge_base/__init__.py for how one is chosen.
+#
+#   id           stable slug
+#   title        name of the vulnerability type
+#   explanation  what it is and why it matters
+#   fix          what to do about it
+#   example      optional code (Node.js), safe version
+#   cwe          CWE ids this entry explains (each id in one entry only)
+#   match        optional regex on the rule id or title
+#   owasp        A01..A10: the general entry of that category (last resort)
+
+# ---- A03 Injection --------------------------------------------------------
+
+- id: sql-injection
+  title: حقن SQL
+  cwe: [89, 564]
+  match: '\bsqli\b|sql[-_ ]?injection|tainted-sql|sql-template'
+  explanation: >-
+    يُبنى استعلام قاعدة البيانات بدمج مدخلات المستخدم داخل نص الاستعلام، فيستطيع
+    المهاجم تغيير معناه: قراءة بيانات لا تخصه أو تعديلها أو حذفها، وتجاوز تسجيل الدخول.
+  fix: >-
+    استخدم الاستعلامات ذات المعاملات (parameterized queries) دائماً ولا تدمج المدخلات في
+    النص. أسماء الأعمدة والجداول لا تقبل المعاملات، فاخترها من قائمة ثابتة مسموح بها.
+    واجعل صلاحيات مستخدم قاعدة البيانات في حدود حاجة التطبيق فقط.
+  example: |
+    // pg
+    await db.query('SELECT * FROM users WHERE id = $1', [req.params.id]);
+    // Sequelize
+    await sequelize.query('SELECT * FROM users WHERE id = :id',
+      { replacements: { id: req.params.id } });
+
+- id: nosql-injection
+  title: حقن NoSQL
+  cwe: [943]
+  match: 'nosql'
+  explanation: >-
+    تُمرَّر مدخلات المستخدم إلى استعلام MongoDB أو ما يشبهه ككائن وليس كقيمة، فيرسل المهاجم
+    عوامل مثل $ne أو $gt ليتجاوز شرط البحث أو التحقق من كلمة المرور.
+  fix: >-
+    حوّل كل مدخل إلى نوعه المتوقع قبل الاستعلام، وتحقق من شكل الطلب بمخطط (schema) يرفض
+    الكائنات حيث تتوقع نصاً. لا تستخدم $where مع مدخلات المستخدم.
+  example: |
+    const email = String(req.body.email);
+    const user = await User.findOne({ email: { $eq: email } });
+
+- id: xss
+  title: البرمجة عبر المواقع (XSS)
+  cwe: [79, 80, 83, 87, 116]
+  match: '\bxss\b|cross[- ]site[- ]scripting'
+  explanation: >-
+    تظهر مدخلات المستخدم في الصفحة دون ترميز، فينفّذ متصفح الضحية شيفرة كتبها المهاجم.
+    يستطيع بذلك سرقة الجلسة أو تنفيذ عمليات باسم المستخدم.
+  fix: >-
+    اترك القوالب ترمّز المخرجات تلقائياً ولا تعطّل ذلك (مثل <%- في EJS أو
+    dangerouslySetInnerHTML في React). استخدم textContent بدلاً من innerHTML. إن احتجت إلى
+    عرض HTML من المستخدم فنظّفه بمكتبة مثل DOMPurify. وأضف سياسة CSP كطبقة حماية ثانية.
+  example: |
+    // المتصفح
+    element.textContent = comment;
+    // HTML يأتي من المستخدم
+    element.innerHTML = DOMPurify.sanitize(comment);
+
+- id: command-injection
+  title: حقن أوامر النظام
+  cwe: [77, 78, 88]
+  match: 'command[-_ ]?injection|child[-_]process|\bcmdi\b'
+  explanation: >-
+    تصل مدخلات المستخدم إلى سطر أوامر النظام، فيضيف المهاجم أوامره الخاصة وينفّذها على
+    الخادم بصلاحيات التطبيق. غالباً ما يعني هذا السيطرة على الخادم.
+  fix: >-
+    تجنّب تشغيل أوامر النظام إن وُجدت مكتبة تؤدي الغرض. وإن اضطررت فاستخدم execFile أو spawn
+    مع مصفوفة معاملات ودون shell، وتحقق من القيم مقابل قائمة مسموح بها، وضع -- قبل المدخلات
+    كي لا تُفهم كخيارات.
+  example: |
+    const { execFile } = require('node:child_process');
+    execFile('convert', ['--', inputPath, outputPath], callback);
+
+- id: code-injection
+  title: تنفيذ شيفرة من نص (eval)
+  cwe: [94, 95, 96, 1336]
+  match: '\beval\b|code[-_ ]?injection|\bssti\b|new-function'
+  explanation: >-
+    يُنفَّذ نص كشيفرة برمجية عبر eval أو new Function أو قالب يُبنى من مدخلات المستخدم. إذا
+    وصل مدخل المهاجم إليه نفّذ ما يشاء داخل عملية الخادم.
+  fix: >-
+    احذف eval وnew Function. لقراءة البيانات استخدم JSON.parse، ولاختيار سلوك حسب مدخل
+    استخدم جدول دوال ثابتاً. مرّر المدخلات إلى القوالب كبيانات، ولا تجعلها جزءاً من نص القالب.
+    وحدة vm في Node ليست حاجزاً أمنياً.
+  example: |
+    const actions = { sum, average };
+    if (!Object.hasOwn(actions, name)) throw new Error('unknown action');
+    actions[name](values);
+
+- id: input-validation
+  title: ضعف التحقق من المدخلات
+  cwe: [20, 74, 75, 91, 93, 90, 113, 138, 184, 643, 644, 652, 917]
+  explanation: >-
+    يستخدم التطبيق مدخلات خارجية في موضع حساس دون التحقق من شكلها أو ترميزها، فيستطيع
+    المهاجم إدخال رموز تغيّر معنى البيانات في الجهة التي تستقبلها.
+  fix: >-
+    تحقق من كل مدخل على الخادم بمخطط يحدد النوع والطول والقيم المسموح بها، وارفض ما عداها.
+    ثم رمّز القيمة بما يناسب المكان الذي ستُستخدم فيه (HTML أو LDAP أو XML أو ترويسة HTTP).
+  example: |
+    const schema = z.object({ page: z.coerce.number().int().min(1).max(1000) });
+    const { page } = schema.parse(req.query);
+
+- id: redos
+  title: تعطيل الخدمة بتعبير نمطي (ReDoS)
+  cwe: [185, 400, 730, 1333]
+  match: 'redos|non-literal-regexp'
+  explanation: >-
+    تعبير نمطي معقّد، أو يُبنى من مدخلات المستخدم، قد يستغرق زمناً هائلاً على نص مصمَّم لذلك.
+    ولأن Node يعمل بخيط واحد يتوقف التطبيق كله عن الاستجابة.
+  fix: >-
+    لا تبنِ RegExp من مدخلات المستخدم، وإن لزم فاهرب الرموز الخاصة فيها. حدّد طول النص قبل
+    المطابقة، وتجنّب التكرار المتداخل مثل (a+)+، أو استخدم محرك re2 ذا الزمن الخطي.
+
+- id: prototype-pollution
+  title: تلويث النموذج الأولي (Prototype Pollution)
+  cwe: [1321]
+  match: 'prototype[-_ ]?pollution'
+  explanation: >-
+    يُدمج كائن قادم من المستخدم في كائن آخر دون تصفية المفاتيح، فيغيّر المهاجم Object.prototype
+    عبر __proto__ أو constructor، وتظهر الخاصية التي أضافها في كل كائنات التطبيق.
+  fix: >-
+    تحقق من المدخلات بمخطط يرفض المفاتيح غير المعروفة، وارفض __proto__ وconstructor
+    وprototype عند الدمج. استخدم Map أو Object.create(null) للمفاتيح التي يحددها المستخدم.
+  example: |
+    const settings = new Map();
+    settings.set(req.body.key, req.body.value);
+
+# ---- A01 Broken Access Control -------------------------------------------
+
+- id: path-traversal
+  title: اجتياز المسارات (Path Traversal)
+  cwe: [22, 23, 35, 73]
+  match: 'path[-_ ]?traversal|path-join-resolve|\blfi\b'
+  explanation: >-
+    يُبنى مسار ملف من مدخلات المستخدم، فيستخدم المهاجم ../ للخروج من المجلد المقصود وقراءة
+    ملفات أخرى على الخادم مثل ملفات الإعداد والأسرار، أو الكتابة فوقها.
+  fix: >-
+    الأفضل ألا يرسل المستخدم مساراً بل معرّفاً تربطه أنت بملف. وإن لزم المسار فاحسبه كاملاً
+    ثم تأكد أنه ما زال داخل المجلد المسموح قبل فتحه.
+  example: |
+    const root = path.resolve('uploads');
+    const file = path.resolve(root, req.params.name);
+    if (!file.startsWith(root + path.sep)) return res.sendStatus(400);
+
+- id: open-redirect
+  title: إعادة توجيه مفتوحة
+  cwe: [601]
+  match: 'open[-_ ]?redirect'
+  explanation: >-
+    يحوّل التطبيق الزائر إلى عنوان يأتي من الطلب نفسه، فيستخدم المهاجم رابطاً يحمل نطاقك
+    لإيصال الضحية إلى صفحة تصيّد.
+  fix: >-
+    أعد التوجيه إلى مسارات معروفة فقط: قارن القيمة بقائمة ثابتة، أو تأكد أن العنوان الناتج
+    يبقى على نطاقك.
+  example: |
+    const url = new URL(req.query.next, 'https://app.example');
+    res.redirect(url.origin === 'https://app.example' ? url.href : '/');
+
+- id: csrf
+  title: تزوير الطلبات عبر المواقع (CSRF)
+  cwe: [352]
+  match: '\bcsrf\b|csurf'
+  explanation: >-
+    يقبل التطبيق طلباً يغيّر البيانات اعتماداً على ملف الارتباط وحده، فيستطيع موقع آخر يزوره
+    المستخدم إرسال هذا الطلب باسمه دون علمه.
+  fix: >-
+    اضبط ملف ارتباط الجلسة على SameSite=Lax أو Strict، وأضف رمز CSRF لكل طلب يغيّر البيانات،
+    أو تحقق من ترويسة Origin. ولا تجعل طلبات GET تغيّر شيئاً.
+
+- id: missing-authorization
+  title: غياب التحقق من الصلاحيات (IDOR)
+  cwe: [264, 275, 276, 284, 285, 425, 639, 862, 863]
+  match: '\bidor\b|missing[- ]authorization'
+  explanation: >-
+    يصل المستخدم إلى مورد بمعرفة عنوانه أو رقمه فقط، دون أن يتأكد الخادم أن المورد يخصه أو أن
+    دوره يسمح بذلك. يكفي تغيير رقم في الرابط لقراءة بيانات شخص آخر.
+  fix: >-
+    تحقق من الصلاحية على الخادم في كل طلب، واجعل المنع هو الأصل. اربط الاستعلام بهوية
+    المستخدم الحالي، ولا تعتمد على إخفاء الأزرار في الواجهة.
+  example: |
+    const invoice = await Invoice.findOne({
+      where: { id: req.params.id, ownerId: req.user.id },
+    });
+    if (!invoice) return res.sendStatus(404);
+
+- id: information-exposure
+  title: كشف معلومات حساسة
+  cwe: [200, 201, 219, 359, 377, 538, 548, 552, 651, 668, 922]
+  match: 'directory[- ](?:listing|browsing)'
+  explanation: >-
+    يعرض التطبيق لمن لا يحتاج إليها بيانات أو ملفات داخلية، كقوائم المجلدات والنسخ
+    الاحتياطية أو حقول زائدة في الردود. تساعد هذه المعلومات المهاجم في خطوته التالية، وقد
+    تكون بيانات شخصية.
+  fix: >-
+    أرجع الحقول المطلوبة فقط بدلاً من الكائن كاملاً. عطّل عرض محتويات المجلدات، وأبعد ملفات
+    ‎.env و‎.git والنسخ الاحتياطية عن المجلد العام.
+
+- id: mass-assignment
+  title: تعديل حقول غير مسموح بها (Mass Assignment)
+  cwe: [913, 915]
+  match: 'mass[-_ ]?assignment'
+  explanation: >-
+    يُحفظ جسم الطلب كما هو في قاعدة البيانات، فيضيف المهاجم حقولاً لا تظهر في النموذج مثل
+    role أو isAdmin ويرفع صلاحياته.
+  fix: >-
+    انسخ الحقول المسموح بها بالاسم، أو تحقق من الطلب بمخطط صارم يرفض الحقول غير المعروفة.
+  example: |
+    const { name, phone } = req.body;
+    await user.update({ name, phone });
+
+# ---- A02 Cryptographic Failures ------------------------------------------
+
+- id: weak-hash
+  title: خوارزمية تشفير أو تجزئة ضعيفة
+  cwe: [261, 310, 326, 327, 328, 759, 760, 916]
+  match: 'weak[-_ ]?(?:hash|crypto|cipher)|\bmd5\b|\bsha1\b'
+  explanation: >-
+    تُستخدم خوارزمية قديمة مثل MD5 أو SHA1 أو DES، أو تجزئة سريعة لكلمات المرور. يمكن
+    توليد تصادمات لها، أو تجربة مليارات كلمات المرور في الثانية إذا تسرّبت القاعدة.
+  fix: >-
+    لكلمات المرور استخدم argon2id أو scrypt أو bcrypt. وللتحقق من السلامة SHA-256 أو أحدث،
+    وللتشفير AES-256-GCM. إن كانت التجزئة لغرض غير أمني، كمفتاح للتخزين المؤقت، فعلّم
+    النتيجة كإيجابية كاذبة.
+  example: |
+    const hash = await bcrypt.hash(password, 12);
+    const ok = await bcrypt.compare(password, hash);
+
+- id: weak-random
+  title: أرقام عشوائية قابلة للتوقع
+  cwe: [330, 331, 338]
+  match: 'insecure-random|math[-_.]random'
+  explanation: >-
+    تُولَّد قيمة أمنية مثل رمز استعادة كلمة المرور بواسطة Math.random، وهو غير مصمم للأمان
+    ويمكن توقّع قيمه التالية.
+  fix: استخدم وحدة crypto لكل رمز أو معرّف أو كلمة مرور مؤقتة.
+  example: |
+    const token = require('node:crypto').randomBytes(32).toString('base64url');
+
+- id: hsts
+  title: غياب ترويسة HSTS
+  match: 'strict[- ]transport[- ]security|\bhsts\b'
+  explanation: >-
+    لا يخبر الموقع المتصفح بأن يستخدم HTTPS دائماً، فيمكن لمن يتحكم بالشبكة تحويل أول اتصال
+    إلى HTTP غير مشفّر واعتراضه.
+  fix: >-
+    أرسل ترويسة Strict-Transport-Security عبر HTTPS بعد التأكد أن كل النطاقات الفرعية تدعمه.
+    لا أثر للترويسة على localhost أو عبر HTTP.
+  example: |
+    app.use(helmet.hsts({ maxAge: 31536000, includeSubDomains: true }));
+
+- id: cleartext
+  title: نقل أو تخزين بيانات دون تشفير
+  cwe: [296, 311, 312, 319, 523, 757]
+  explanation: >-
+    تنتقل بيانات حساسة عبر HTTP أو تُخزَّن كنص مقروء، فيقرؤها كل من يصل إلى الشبكة أو إلى
+    التخزين.
+  fix: >-
+    استخدم HTTPS (TLS 1.2 أو أحدث) لكل الاتصالات وحوّل HTTP إليه، وشفّر الحقول الحساسة عند
+    التخزين مع حفظ المفاتيح خارج قاعدة البيانات.
+
+- id: hardcoded-secret
+  title: أسرار مكتوبة داخل الكود
+  cwe: [259, 321, 798]
+  match: 'hard[-_ ]?coded|detected-.*(?:key|token|secret)'
+  explanation: >-
+    توجد كلمة مرور أو مفتاح أو رمز وصول داخل الكود المصدري، فيحصل عليه كل من يصل إلى
+    المستودع أو إلى نسخة منه، ويبقى في سجل Git حتى بعد حذفه.
+  fix: >-
+    غيّر السر فوراً لأنه يُعدّ مكشوفاً، ثم اقرأه من متغير بيئة أو مدير أسرار. أضف ‎.env إلى
+    ‎.gitignore. حذف السطر وحده لا يكفي.
+  example: |
+    const secret = process.env.JWT_SECRET;
+    if (!secret) throw new Error('JWT_SECRET is not set');
+
+# ---- A05 Security Misconfiguration ---------------------------------------
+
+- id: csp
+  title: غياب سياسة أمان المحتوى (CSP)
+  match: 'content[- ]security[- ]policy|\bCSP\b'
+  explanation: >-
+    دون سياسة CSP لا يوجد ما يمنع المتصفح من تشغيل شيفرة أدخلها مهاجم، فتصبح أي ثغرة XSS
+    أسهل استغلالاً. غيابها ليس ثغرة بذاته بل طبقة حماية ناقصة.
+  fix: >-
+    ابدأ بسياسة تسمح بمصادرك فقط، وشغّلها أولاً بوضع Report-Only لترى ما قد يتعطل. تجنّب
+    unsafe-inline واستخدم nonce للشيفرات المضمّنة.
+  example: |
+    app.use(helmet.contentSecurityPolicy({
+      directives: { defaultSrc: ["'self'"], objectSrc: ["'none'"] },
+    }));
+
+- id: clickjacking
+  title: إمكانية تضمين الموقع في إطار (Clickjacking)
+  cwe: [1021]
+  match: 'x-frame-options|clickjacking'
+  explanation: >-
+    يمكن لموقع آخر عرض تطبيقك داخل إطار شفاف وخداع المستخدم لينقر على أزراره دون أن يدري.
+  fix: >-
+    أرسل frame-ancestors ضمن CSP، ومعها X-Frame-Options للمتصفحات القديمة. اسمح فقط بالمواقع
+    التي تحتاج فعلاً إلى التضمين.
+  example: |
+    app.use(helmet.frameguard({ action: 'deny' }));
+
+- id: content-type-sniffing
+  title: غياب ترويسة X-Content-Type-Options
+  match: 'x-content-type-options'
+  explanation: >-
+    قد يخمّن المتصفح نوع الملف بدلاً من الالتزام بما أعلنه الخادم، فيعامل ملفاً رفعه
+    مستخدم كشيفرة أو صفحة HTML.
+  fix: أرسل X-Content-Type-Options مع القيمة nosniff في كل الردود، وحدد Content-Type الصحيح.
+  example: |
+    app.use(helmet.noSniff());
+
+- id: security-headers
+  title: ترويسات أمان ناقصة
+  cwe: [693]
+  match: 'missing security header|http-missing-security-headers|referrer-policy|permissions-policy|helmet'
+  explanation: >-
+    لا يرسل الخادم بعض الترويسات التي تفعّل حمايات المتصفح. هذا ضعف في الإعداد يزيد أثر
+    الثغرات الأخرى، وليس ثغرة قابلة للاستغلال وحده.
+  fix: أضف مكتبة helmet في أول سلسلة middleware ثم خصّص الترويسات حسب حاجة التطبيق.
+  example: |
+    app.use(require('helmet')());
+
+- id: cookie-flags
+  title: ملفات ارتباط دون خصائص الحماية
+  cwe: [315, 614, 1004, 1275]
+  match: 'cookie[-_ ]?(?:no|without|session-no|settings)|cookie-(?:http|secure)'
+  explanation: >-
+    ينقص ملف الارتباط HttpOnly أو Secure أو SameSite. قد تقرؤه شيفرة خبيثة في الصفحة، أو
+    ينتقل دون تشفير، أو يُرسل مع طلبات من مواقع أخرى.
+  fix: اضبط الخصائص الثلاث لكل ملف ارتباط يخص الجلسة أو الهوية.
+  example: |
+    res.cookie('sid', id, { httpOnly: true, secure: true, sameSite: 'lax' });
+
+- id: cors
+  title: سياسة CORS متساهلة
+  cwe: [346, 942]
+  match: '\bcors\b|cross-domain misconfiguration'
+  explanation: >-
+    يسمح الخادم لمواقع لا يعرفها بقراءة ردوده. وإذا اقترن ذلك بالسماح بملفات الارتباط استطاع
+    أي موقع قراءة بيانات المستخدم المسجّل دخوله.
+  fix: >-
+    حدّد المواقع المسموح بها بالاسم، ولا تُعد قيمة Origin كما وصلت. القيمة * مقبولة
+    للبيانات العامة فقط.
+  example: |
+    app.use(cors({ origin: ['https://app.example'], credentials: true }));
+
+- id: fingerprint
+  title: كشف تقنيات الخادم
+  cwe: [497]
+  match: 'fingerprint|x-powered-by|server leaks|tech-detect'
+  explanation: >-
+    تكشف الترويسات اسم الخادم أو إصداره، فيختصر المهاجم البحث عن ثغرات تناسبه. الخطورة
+    منخفضة، والأهم هو إبقاء البرمجيات محدّثة.
+  fix: عطّل ترويسة X-Powered-By واحذف رقم الإصدار من ترويسة Server في الخادم الوسيط.
+  example: |
+    app.disable('x-powered-by');
+
+- id: open-port
+  title: منفذ مفتوح
+  match: '^open port '
+  explanation: >-
+    توجد خدمة تستقبل الاتصالات على هذا المنفذ. هذا طبيعي للخدمات المقصودة، لكنه يوسّع سطح
+    الهجوم إن كانت الخدمة داخلية كقاعدة بيانات أو لوحة إدارة.
+  fix: >-
+    أغلق المنافذ التي لا تحتاج إليها. اربط الخدمات الداخلية بالعنوان 127.0.0.1 أو بشبكة
+    خاصة، واسمح في الجدار الناري بالمصادر المعروفة فقط.
+
+- id: xxe
+  title: كيانات XML خارجية (XXE)
+  cwe: [611, 776]
+  match: '\bxxe\b'
+  explanation: >-
+    يعالج محلل XML الكيانات الخارجية داخل ملف يرسله المستخدم، فيقرأ المهاجم ملفات من الخادم
+    أو يجعله يتصل بعناوين داخلية.
+  fix: عطّل الكيانات الخارجية وDTD في المحلل، أو استخدم JSON بدلاً من XML.
+  example: |
+    // libxmljs: noent و dtdload معطّلان افتراضياً، فلا تفعّلهما
+    libxmljs.parseXml(xml, { noent: false, dtdload: false, nonet: true });
+
+# ---- A04 Insecure Design --------------------------------------------------
+
+- id: error-details
+  title: رسائل خطأ تكشف تفاصيل داخلية
+  cwe: [209, 537, 756]
+  match: 'error (?:disclosure|message)|stack[- ]?trace'
+  explanation: >-
+    تصل إلى المستخدم تفاصيل مثل مسار الملفات أو نص الاستعلام أو تتبّع الخطأ، وهي تصف للمهاجم
+    بنية التطبيق.
+  fix: >-
+    سجّل التفاصيل على الخادم وأرجع رسالة عامة مع رقم مرجعي. شغّل الإنتاج مع NODE_ENV=production.
+  example: |
+    app.use((err, req, res, next) => {
+      logger.error(err);
+      res.status(500).json({ error: 'Internal error', ref: req.id });
+    });
+
+- id: file-upload
+  title: رفع ملفات دون قيود
+  cwe: [434]
+  match: 'file[-_ ]?upload'
+  explanation: >-
+    يقبل التطبيق أي نوع من الملفات، فقد يرفع المهاجم صفحة أو شيفرة تُفتح من نطاقك، أو ملفات
+    ضخمة تملأ القرص.
+  fix: >-
+    اسمح بأنواع محددة وتحقق من محتوى الملف لا من امتداده فقط، وحدّد الحجم الأقصى. سمِّ الملف
+    بنفسك واحفظه خارج المجلد العام، وقدّمه مع Content-Disposition: attachment.
+
+# ---- A07 Identification and Authentication Failures ----------------------
+
+- id: jwt
+  title: ضعف في استخدام JWT
+  cwe: [345, 347]
+  match: '\bjwt\b|jsonwebtoken'
+  explanation: >-
+    لا يتحقق التطبيق من توقيع الرمز كما يجب، أو يقبل خوارزمية none، أو يوقّع بسر ضعيف. يستطيع
+    المهاجم صنع رمز صالح بهوية أي مستخدم.
+  fix: >-
+    استخدم verify وليس decode، وحدد الخوارزمية المسموح بها صراحةً، واجعل للرمز مدة قصيرة. خزّن
+    سر التوقيع خارج الكود، بطول 32 بايت عشوائي على الأقل.
+  example: |
+    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+
+- id: brute-force
+  title: غياب الحد من محاولات الدخول
+  cwe: [307, 799, 770]
+  match: 'rate[-_ ]?limit|brute[-_ ]?force'
+  explanation: >-
+    لا يحدّ التطبيق عدد الطلبات، فيجرّب المهاجم كلمات مرور كثيرة أو يستنزف موارد الخادم.
+  fix: >-
+    حدّد المحاولات لكل حساب ولكل عنوان IP على تسجيل الدخول واستعادة كلمة المرور، وفعّل
+    التحقق بخطوتين للحسابات الحساسة.
+  example: |
+    app.use('/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }));
+
+- id: tls-verification
+  title: تعطيل التحقق من شهادة TLS
+  cwe: [295, 297]
+  match: 'reject[-_]?unauthorized|tls-verif'
+  explanation: >-
+    يتصل التطبيق بخدمة أخرى دون التأكد من شهادتها، فيستطيع من يتحكم بالشبكة انتحال هذه الخدمة
+    وقراءة البيانات.
+  fix: >-
+    احذف rejectUnauthorized: false وNODE_TLS_REJECT_UNAUTHORIZED=0. للشهادات الداخلية أضف
+    شهادة الجهة المُصدِرة عبر الخيار ca أو NODE_EXTRA_CA_CERTS.
+
+# ---- A08 Software and Data Integrity Failures ----------------------------
+
+- id: deserialization
+  title: تحويل بيانات غير موثوقة إلى كائنات
+  cwe: [502]
+  match: 'deserializ|yaml-load|node-serialize'
+  explanation: >-
+    يحوّل التطبيق نصاً من المستخدم إلى كائنات بطريقة تسمح بإنشاء دوال أو أنواع خاصة، وقد يؤدي
+    ذلك إلى تنفيذ شيفرة المهاجم.
+  fix: >-
+    استخدم JSON.parse ثم تحقق من الناتج بمخطط. احذف node-serialize. في js-yaml استخدم الإصدار
+    4 أو أحدث، حيث الدالة load آمنة افتراضياً.
+  example: |
+    const data = schema.parse(JSON.parse(body));
+
+- id: subresource-integrity
+  title: تحميل شيفرة خارجية دون تحقق من سلامتها
+  cwe: [353, 494, 829, 830]
+  match: 'sub[- ]?resource[- ]integrity|missing-integrity|cross-domain javascript'
+  explanation: >-
+    تحمّل الصفحة ملف JavaScript من خادم آخر دون بصمة، فإذا اختُرق ذلك الخادم عملت شيفرة
+    المهاجم داخل موقعك.
+  fix: استضف الملف بنفسك، أو أضف الخاصيتين integrity وcrossorigin مع تثبيت رقم الإصدار.
+  example: |
+    <script src="https://cdn.example/lib@1.2.3.js"
+            integrity="sha384-..." crossorigin="anonymous"></script>
+
+# ---- A09 / A10 ------------------------------------------------------------
+
+- id: log-injection
+  title: ضعف أمان السجلات
+  cwe: [117, 134, 532]
+  match: 'log[-_ ]?injection|unsafe-formatstring'
+  explanation: >-
+    تُكتب مدخلات المستخدم في السجل كما هي فيزوّر المهاجم أسطراً فيه، أو تُسجَّل كلمات مرور
+    ورموز فيراها كل من يقرأ السجل.
+  fix: >-
+    استخدم سجلاً مهيكلاً بصيغة JSON مثل pino، ومرّر المدخلات كحقول وليس داخل الرسالة، واحجب
+    الحقول الحساسة.
+  example: |
+    const logger = pino({ redact: ['password', 'req.headers.authorization'] });
+    logger.info({ user: req.body.email }, 'login failed');
+
+- id: ssrf
+  title: تزوير الطلبات من جهة الخادم (SSRF)
+  cwe: [918]
+  match: '\bssrf\b|server-side request forgery'
+  explanation: >-
+    يطلب الخادم عنواناً يحدده المستخدم، فيستخدمه المهاجم للوصول إلى خدمات داخلية لا تظهر من
+    الإنترنت، مثل خدمة بيانات السحابة على 169.254.169.254.
+  fix: >-
+    اسمح بنطاقات محددة بالاسم وببروتوكول HTTPS فقط. إن لزم قبول أي عنوان فامنع العناوين
+    الخاصة والمحلية بعد ترجمة اسم النطاق، واتصل بالعنوان الذي فحصته نفسه، ولا تتبع إعادة
+    التوجيه تلقائياً.
+  example: |
+    const url = new URL(req.body.url);
+    if (url.protocol !== 'https:' || !ALLOWED_HOSTS.has(url.hostname)) {
+      return res.sendStatus(400);
+    }
+    await fetch(url, { redirect: 'error' });
+
+# ---- A06 ------------------------------------------------------------------
+
+- id: vulnerable-dependency
+  title: مكتبة فيها ثغرة معروفة
+  owasp: A06
+  cwe: [937, 1035, 1104, 1395]
+  explanation: >-
+    يستخدم المشروع إصداراً من مكتبة نُشرت له ثغرة، وتفاصيلها متاحة للجميع. يعتمد الأثر الفعلي
+    على ما إذا كان تطبيقك يستدعي الجزء المصاب من المكتبة.
+  fix: >-
+    حدّث المكتبة إلى إصدار مُصلَح، وابدأ بالثغرات الحرجة والعالية في مكتبات الإنتاج. راجع سجل
+    التغييرات قبل القفز إلى إصدار رئيسي جديد. إذا كانت المكتبة تابعة لمكتبة أخرى فاستخدم
+    overrides في package.json حتى تُحدَّث الأصلية.
+  example: |
+    npm audit fix
+    npm ls <package>      # من يعتمد على هذه المكتبة
+    npm audit --omit=dev  # مكتبات الإنتاج فقط
+
+# ---- general entries, one per remaining OWASP category -------------------
+
+- id: general-a01
+  title: خلل في التحكم بالوصول
+  owasp: A01
+  explanation: >-
+    يستطيع مستخدم الوصول إلى بيانات أو وظائف خارج صلاحياته، لأن القيود غير مطبّقة على الخادم أو
+    يمكن الالتفاف عليها.
+  fix: >-
+    اجعل المنع هو الأصل، وتحقق من الهوية والدور وملكية المورد في كل نقطة وصول على الخادم،
+    واكتب اختبارات تجرّب الوصول بحساب غير مخوّل.
+
+- id: general-a02
+  title: ضعف في التشفير
+  owasp: A02
+  explanation: بيانات حساسة غير محمية بتشفير مناسب أثناء النقل أو التخزين.
+  fix: >-
+    استخدم HTTPS في كل مكان، وخوارزميات حديثة من مكتبات معروفة، واحفظ المفاتيح في مدير أسرار.
+    ولا تخزّن بيانات حساسة لا تحتاج إليها.
+
+- id: general-a03
+  title: حقن
+  owasp: A03
+  explanation: >-
+    تصل بيانات غير موثوقة إلى مفسّر (قاعدة بيانات أو متصفح أو نظام تشغيل) كجزء من الأمر نفسه،
+    فيغيّر المهاجم ما يُنفَّذ.
+  fix: >-
+    افصل البيانات عن الأوامر باستخدام واجهات ذات معاملات، وتحقق من المدخلات على الخادم، ورمّز
+    المخرجات حسب مكان ظهورها.
+
+- id: general-a04
+  title: تصميم غير آمن
+  owasp: A04
+  explanation: المشكلة في تصميم الوظيفة نفسها وليس في سطر معيّن، كغياب حد أو خطوة تحقق كان يجب وجودها.
+  fix: >-
+    حدد ما قد يسيء المهاجم استخدامه في هذه الوظيفة، وأضف القيود على الخادم، واكتب اختبارات
+    لحالات سوء الاستخدام.
+
+- id: general-a05
+  title: إعداد أمني خاطئ
+  owasp: A05
+  explanation: إعداد افتراضي أو ناقص في الخادم أو الإطار أو الحاوية يترك باباً مفتوحاً أو يكشف معلومات.
+  fix: >-
+    اعتمد إعداداً موحّداً ومحصّناً لكل البيئات، واحذف الصفحات والحسابات الافتراضية، وعطّل وضع
+    التطوير في الإنتاج.
+
+- id: general-a07
+  title: ضعف في تسجيل الدخول أو الجلسات
+  owasp: A07
+  explanation: يمكن انتحال هوية مستخدم بسبب ضعف في التحقق من الهوية أو في إدارة الجلسة.
+  fix: >-
+    جدّد معرّف الجلسة بعد تسجيل الدخول وأبطله عند الخروج، وحدّ المحاولات، وامنع كلمات المرور
+    الشائعة، وفعّل التحقق بخطوتين.
+
+- id: general-a08
+  title: ضعف في سلامة البرمجيات أو البيانات
+  owasp: A08
+  explanation: يثق التطبيق بشيفرة أو بيانات أو تحديثات دون التحقق من مصدرها وسلامتها.
+  fix: >-
+    تحقق من التواقيع أو البصمات، وثبّت الإصدارات بملف lockfile، واستخدم npm ci في البناء، وقيّد
+    من يستطيع تعديل خط النشر.
+
+- id: general-a09
+  title: ضعف في التسجيل والمراقبة
+  owasp: A09
+  explanation: لا تُسجَّل الأحداث الأمنية كما يجب، فقد يمر الاختراق دون أن يلاحظه أحد.
+  fix: >-
+    سجّل محاولات الدخول ورفض الصلاحيات والأخطاء مع الوقت والمستخدم، دون أسرار، واضبط تنبيهات
+    على الأنماط غير المعتادة.
+
+- id: general-a10
+  title: طلبات يوجّهها المستخدم من الخادم
+  owasp: A10
+  explanation: يتصل الخادم بعناوين يؤثر المستخدم في تحديدها، وقد يصل بذلك إلى خدمات داخلية.
+  fix: اسمح بوجهات محددة فقط، وامنع العناوين الداخلية، وافصل هذه الخدمة عن الشبكة الداخلية.

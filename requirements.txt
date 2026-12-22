@@ -6,6 +6,7 @@
 
 pyyaml>=6.0          # scope.yaml parsing
 requests>=2.31       # web recon (HTTP)
+jinja2>=3.1          # HTML report
 python-nmap>=0.7.1   # network recon (requires the `nmap` binary installed)
 fastapi>=0.115         # local web UI (nexus_web.py)
 uvicorn>=0.30         # serves the web UI on 127.0.0.1

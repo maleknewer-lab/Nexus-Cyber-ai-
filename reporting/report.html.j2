@@ -1,0 +1,140 @@
+{% macro sev(severity) %}<span class="sev sev-{{ severity.value }}">{{ severity_ar[severity] }}</span>{% endmacro %}
+
+{% macro short_list(findings) %}
+<ul class="plain">
+  {% for f in findings %}
+  <li>{{ sev(f.severity) }} <bdi>{{ f.title }}</bdi>{% if f.location %} <span class="ltr muted">{{ f.location }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro finding(f) %}
+<details class="finding"{% if f.severity.value in ("critical", "high") and total <= 60 %} open{% endif %}>
+  <summary>{{ sev(f.severity) }} <bdi class="title">{{ f.title }}</bdi>
+    {% if change.get(f.id) == "new" %}<span class="badge badge-new">جديدة</span>{% elif change.get(f.id) == "persisting" %}<span class="badge badge-persisting">ما زالت قائمة</span>{% endif %}
+    {% if f.location %}<span class="where muted"><span class="ltr">{{ f.location }}</span></span>{% endif %}
+  </summary>
+  <div class="body">
+    {% if f.description and f.description != f.title %}<p dir="auto">{{ f.description }}</p>{% endif %}
+    {% if f.remediation %}<p><strong>توصية الأداة:</strong> <bdi>{{ f.remediation }}</bdi></p>{% endif %}
+    <dl class="meta">
+      <dt>الهدف</dt><dd><span class="ltr">{{ f.target }}</span></dd>
+      <dt>الوحدة</dt><dd>{{ f.source_module | upper }}</dd>
+      {% if f.cvss_score %}<dt>CVSS (تقريبي)</dt><dd>{{ f.cvss_score }}</dd>{% endif %}
+      {% for row in evidence(f) if not row.block %}<dt>{{ row.label }}</dt><dd><span class="ltr">{{ row.text }}</span></dd>
+      {% endfor %}
+    </dl>
+    {% for row in evidence(f) if row.block %}
+    <p class="muted">{{ row.label }}</p>
+    <pre>{{ row.text }}</pre>
+    {% endfor %}
+    {% if f.references %}
+    <p class="muted">مراجع</p>
+    <ul class="plain ltr">
+      {% for url in f.references %}
+      <li>{% if is_link(url) %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}</a>{% else %}{{ url }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</details>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>تقرير الفحص الأمني {{ record.started_at | local_time }}</title>
+<style>{{ style }}</style>
+</head>
+<body>
+<main>
+  <h1>تقرير الفحص الأمني</h1>
+  <dl class="meta">
+    <dt>المشروع</dt><dd><bdi>{{ record.engagement }}</bdi></dd>
+    <dt>الأهداف</dt><dd>{% for t in record.targets %}<span class="ltr">{{ t }}</span>{{ "، " if not loop.last }}{% endfor %}</dd>
+    <dt>الوحدات</dt><dd>{{ record.modules | join("، ") | upper }}</dd>
+    <dt>بدأ</dt><dd><span class="ltr">{{ record.started_at | local_time }}</span></dd>
+    {% if record.finished_at %}<dt>انتهى</dt><dd><span class="ltr">{{ record.finished_at | local_time }}</span></dd>{% endif %}
+    <dt>الحالة</dt><dd>{{ state }}{% if record.error %}: <bdi>{{ record.error }}</bdi>{% endif %}</dd>
+  </dl>
+
+  <div class="stats">
+    {% for s, label in severities %}
+    <div><strong class="sev-{{ s.value }}">{{ counts[s] }}</strong>{{ label }}</div>
+    {% endfor %}
+  </div>
+
+  {% if gaps %}
+  <div class="warn">
+    أجزاء لم تُفحص، فغياب النتائج فيها لا يعني أنها سليمة:
+    <ul>{% for g in gaps %}<li dir="auto">{{ g }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if diff %}
+  <h2>التغيّر منذ الفحص السابق</h2>
+  <section class="panel">
+    <p class="muted">مقارنة بفحص <span class="ltr">{{ view.base.started_at | local_time }}</span></p>
+    <div class="table-wrap"><table>
+      <tbody>
+        <tr><th>جديدة</th><td class="num">{{ diff.new | length }}</td><td>لم تظهر في الفحص السابق</td></tr>
+        <tr><th>ما زالت قائمة</th><td class="num">{{ diff.persisting | length }}</td><td>ظهرت في الفحصين</td></tr>
+        <tr><th>أُصلحت</th><td class="num">{{ diff.fixed | length }}</td><td>أعادت الأداة نفسها الفحص ولم تجدها</td></tr>
+        <tr><th>لم يُعَد فحصها</th><td class="num">{{ diff.not_rechecked | length }}</td><td>لم تعمل الأداة التي وجدتها، أو عملت بنطاق أضيق، فلا يُعرف وضعها</td></tr>
+        {% if diff.suppressed %}<tr><th>كُبتت</th><td class="num">{{ diff.suppressed | length }}</td><td>صارت إيجابيات كاذبة</td></tr>{% endif %}
+      </tbody>
+    </table></div>
+    {% if diff.first_checked and diff.new %}<p class="muted">أدوات لم تغطِّ هذا النطاق في الفحص السابق، فقد تكون نتائجها الجديدة قديمة في الواقع: <span class="ltr">{{ diff.first_checked | join(", ") }}</span></p>{% endif %}
+    {% if diff.fixed %}<h3 class="fixed">أُصلحت</h3>{{ short_list(diff.fixed) }}{% endif %}
+    {% if diff.not_rechecked %}<h3>لم يُعَد فحصها</h3>{{ short_list(diff.not_rechecked) }}{% endif %}
+  </section>
+  {% endif %}
+
+  <h2>ملخص حسب OWASP Top 10</h2>
+  <section class="panel table-wrap"><table>
+    <thead><tr><th>التصنيف</th>{% for s, label in severities %}<th>{{ label }}</th>{% endfor %}<th>المجموع</th></tr></thead>
+    <tbody>
+    {% for c in categories if c.mapped or c.total %}
+      <tr><td>{% if c.total %}<a href="#{{ c.anchor }}">{{ c.code[:3] }} {{ c.name_ar }}</a>{% else %}<span class="muted">{{ c.code[:3] }} {{ c.name_ar }}</span>{% endif %}</td>
+      {% for s, label in severities %}<td class="num {{ 'sev-' ~ s.value if c.counts[s] else 'zero' }}">{{ c.counts[s] }}</td>{% endfor %}
+      <td class="num">{{ c.total }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></section>
+
+  {% if not total %}<p>لم تُسجَّل نتائج مفتوحة في هذا الفحص.</p>{% endif %}
+  {% for c in categories if c.total %}
+  <h2 id="{{ c.anchor }}">{{ c.name_ar }}{% if c.mapped %} <span class="ltr muted">{{ c.code }} {{ c.name }}</span>{% endif %}</h2>
+  {% for t in c.types %}
+  <div class="type">
+    {% if t.kb %}
+    <div class="kb">
+      <h3>{{ t.kb.title }}</h3>
+      <p>{{ t.kb.explanation }}</p>
+      <p><strong>الإصلاح:</strong> {{ t.kb.fix }}</p>
+      {% if t.kb.example %}<pre>{{ t.kb.example }}</pre>{% endif %}
+    </div>
+    {% endif %}
+    {% for f in t.findings %}{{ finding(f) }}{% endfor %}
+  </div>
+  {% endfor %}
+  {% endfor %}
+
+  {% if false_positives %}
+  <h2>إيجابيات كاذبة مكبوتة ({{ false_positives | length }})</h2>
+  <section class="panel">
+    <p class="muted">لا تدخل في الأعداد أعلاه.</p>
+    <ul class="plain">
+      {% for f in false_positives %}
+      <li>{{ sev(f.severity) }} <bdi>{{ f.title }}</bdi>{% if f.location %} <span class="ltr muted">{{ f.location }}</span>{% endif %}{% if f.evidence.get("suppressed_reason") %}<br><span class="muted">السبب: <bdi>{{ f.evidence.suppressed_reason }}</bdi></span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</main>
+<script>{{ script }}</script>
+</body>
+</html>

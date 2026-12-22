@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nexus-token" content="__TOKEN__">
+<title>Nexus Cyber-AI</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7; --panel: #fff; --text: #1c2230; --muted: #5d6678; --line: #d9dde5;
+  --accent: #1f5fbf; --on-accent: #fff; --warn-bg: #fff3d6; --warn-text: #6b4700;
+  --err-bg: #fde4e4; --err-text: #8c1d1d; --ok: #1d7a46;
+  --critical: #8f1236; --high: #b93815; --medium: #8a5a00; --low: #2a64ad; --info: #5d6678;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d; --panel: #1d222b; --text: #e7eaf0; --muted: #9aa4b6; --line: #333b48;
+    --accent: #82b1ff; --on-accent: #0d1a30; --warn-bg: #3c2f10; --warn-text: #f5d88f;
+    --err-bg: #451d20; --err-text: #ffc2c2; --ok: #6fd39b;
+    --critical: #ff8bab; --high: #ff9d7a; --medium: #f0c05a; --low: #8dbcff; --info: #9aa4b6;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 "Segoe UI", Tahoma, system-ui, sans-serif; }
+main { max-width: 1160px; margin: 0 auto; padding: 24px 20px 60px; }
+h1 { font-size: 22px; margin: 0 0 20px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; margin-bottom: 18px; }
+fieldset { border: 0; padding: 0; margin: 18px 0 0; min-width: 0; }
+legend, .label { font-weight: 600; padding: 0; margin-bottom: 6px; display: block; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.muted { color: var(--muted); font-size: 13.5px; }
+.ltr { direction: ltr; unicode-bidi: isolate; }
+input[type=text], input[type=search], select, button { max-width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
+input[type=text] { flex: 1 1 220px; min-width: 0; direction: ltr; text-align: left; font-family: Consolas, monospace; font-size: 14px; }
+input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin: 4px 0 0; flex: none; }
+button { cursor: pointer; }
+button:disabled, input:disabled + span { cursor: not-allowed; opacity: .55; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; padding: 9px 26px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; overflow-wrap: anywhere; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); column-gap: 24px; }
+.notice { border-radius: 6px; padding: 10px 14px; margin-top: 14px; overflow-wrap: anywhere; }
+.notice.warn { background: var(--warn-bg); color: var(--warn-text); }
+.notice.error { background: var(--err-bg); color: var(--err-text); }
+.notice ul { margin: 4px 0 0; padding: 0; list-style-position: inside; }
+.actions { margin-top: 20px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 13.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+#findings td { overflow-wrap: anywhere; }
+#findings td:nth-child(1) { white-space: nowrap; }
+#findings td:nth-child(2) { min-width: 240px; }
+#findings td:nth-child(3) { min-width: 170px; }
+#findings td:nth-child(4) { min-width: 180px; }
+#findings td:nth-child(5) { min-width: 110px; }
+.title-btn { border: 0; background: none; padding: 0; text-align: start; color: var(--accent); }
+.sev { font-weight: 700; }
+.sev-critical { color: var(--critical); } .sev-high { color: var(--high); } .sev-medium { color: var(--medium); }
+.sev-low { color: var(--low); } .sev-info { color: var(--info); }
+.state-running { color: var(--accent); font-weight: 600; } .state-done { color: var(--ok); }
+.state-failed { color: var(--err-text); font-weight: 600; } .state-pending, .state-skipped { color: var(--muted); }
+pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 8px 0 0; font: 12.5px/1.55 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 300px; }
+.filters { margin-bottom: 12px; }
+.filters button[aria-pressed=true] { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+.detail p { margin: 0 0 8px; }
+.detail a { color: var(--accent); }
+summary { cursor: pointer; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Nexus Cyber-AI</h1>
+
+  <section aria-labelledby="setup-title">
+    <h2 id="setup-title">إعداد الفحص</h2>
+    <label class="label" for="scope-path">ملف النطاق (scope)</label>
+    <div class="row">
+      <input type="text" id="scope-path" list="scope-files" spellcheck="false" autocomplete="off">
+      <datalist id="scope-files"></datalist>
+      <button id="load-scope" type="button">تحميل</button>
+    </div>
+    <p class="muted" id="engagement"></p>
+    <div id="scope-notice" class="notice" role="alert" hidden></div>
+
+    <div id="options" hidden>
+      <fieldset>
+        <legend>الأهداف</legend>
+        <div id="targets" class="choices"></div>
+      </fieldset>
+      <fieldset>
+        <legend>الوحدات</legend>
+        <div id="modules" class="choices"></div>
+      </fieldset>
+      <fieldset>
+        <legend>الفحص النشط</legend>
+        <label class="choice">
+          <input type="checkbox" id="active">
+          <span>تشغيل فحص ZAP النشط، وهو يرسل حمولات هجومية فعلية إلى التطبيق
+            <br><span class="muted" id="active-hint"></span></span>
+        </label>
+      </fieldset>
+      <div class="actions row">
+        <button id="start" class="primary" type="button">ابدأ الفحص</button>
+        <span class="muted" id="start-hint"></span>
+      </div>
+      <div id="start-error" class="notice error" role="alert" hidden></div>
+    </div>
+  </section>
+
+  <section id="progress" aria-labelledby="progress-title" hidden>
+    <h2 id="progress-title">سير الفحص</h2>
+    <p id="run-state" role="status"></p>
+    <div id="run-error" class="notice error" role="alert" hidden></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>الهدف</th><th>الوحدة</th><th>الحالة</th><th>النتائج الأولية</th></tr></thead>
+      <tbody id="steps"></tbody>
+    </table></div>
+    <details open><summary>السجل</summary><pre id="log" tabindex="0"></pre></details>
+  </section>
+
+  <section id="results" aria-labelledby="results-title" hidden>
+    <div class="row">
+      <h2 id="results-title">النتائج</h2>
+      <button id="export" type="button">تصدير التقرير (JSON)</button>
+    </div>
+    <div id="gaps" class="notice warn" hidden></div>
+    <div class="row filters actions">
+      <span id="severities" class="row"></span>
+      <select id="owasp" aria-label="تصنيف OWASP"></select>
+      <input type="search" id="search" placeholder="بحث" aria-label="بحث في النتائج">
+      <label class="row"><input type="checkbox" id="show-fp"><span id="fp-label"></span></label>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>الخطورة</th><th>النتيجة</th><th>OWASP</th><th>الموقع</th><th>الهدف</th><th>الوحدة</th></tr></thead>
+      <tbody id="findings"></tbody>
+    </table></div>
+    <p class="muted" id="empty" hidden></p>
+  </section>
+</main>
+
+<script nonce="__NONCE__">
+"use strict";
+// Scanner output is untrusted (it can quote the scanned app), so everything
+// goes into the page through textContent, never innerHTML.
+const $ = id => document.getElementById(id);
+const TOKEN = document.querySelector("meta[name=nexus-token]").content;
+const MODULES = [
+  ["recon", "تقنيات الخادم وترويسات الأمان والمنافذ. يتصل بالهدف"],
+  ["sast", "تحليل الكود المصدري عبر semgrep"],
+  ["sca", "ثغرات المكتبات عبر npm audit وosv-scanner"],
+  ["dast", "فحص التطبيق أثناء عمله عبر ZAP وnuclei. يتصل بالهدف"],
+];
+const SEVERITIES = [["critical", "حرجة"], ["high", "عالية"], ["medium", "متوسطة"], ["low", "منخفضة"], ["info", "معلومات"]];
+const SEV_LABEL = Object.fromEntries(SEVERITIES);
+const STEP = { pending: "بالانتظار", running: "قيد التشغيل", done: "اكتملت", failed: "فشلت", skipped: "لا تنطبق على هذا الهدف" };
+const RUN = { running: "الفحص قيد التشغيل…", done: "اكتمل الفحص.", aborted: "أُوقف الفحص لأنه خرج عن النطاق المصرّح به.", failed: "توقف الفحص بسبب خطأ." };
+
+let scope = null, loadedPath = "", running = false, logNext = 0, runId = null;
+let findings = [], severityFilter = null, pollTimer = null;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c != null));
+  return node;
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options, headers: { "X-Nexus-Token": TOKEN, "Content-Type": "application/json" },
+  });
+  if (!res.ok) {
+    if (res.status === 403 && !options.body) throw new Error("أُعيد تشغيل الخادم. حدّث الصفحة.");
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`);
+  }
+  return res;
+}
+
+function notice(node, message, kind) {
+  node.hidden = !message;
+  node.textContent = message || "";
+  if (kind) node.className = `notice ${kind}`;
+}
+
+const checked = box => [...box.querySelectorAll("input:checked")].map(i => i.value);
+
+// ---- setup ---------------------------------------------------------------
+
+async function loadScope() {
+  const path = $("scope-path").value;
+  scope = null;
+  $("options").hidden = true;
+  $("engagement").textContent = "";
+  notice($("scope-notice"), "");
+  try {
+    scope = await (await api(`/api/scope?path=${encodeURIComponent(path)}`)).json();
+  } catch (e) {
+    notice($("scope-notice"), e.message, "error");
+    return;
+  }
+  loadedPath = path;
+  $("engagement").textContent = `المشروع: ${scope.engagement}`;
+  if (!scope.authorized) {
+    notice($("scope-notice"), "هذا الملف غير مصرّح للفحص. تأكد أنك تملك كل الأهداف فيه، ثم ضع authorized: true داخله وأعد التحميل.", "warn");
+  }
+  $("targets").replaceChildren(...scope.targets.map(t => el("label", { className: "choice" },
+    el("input", { type: "checkbox", value: t.name, checked: scope.targets.length === 1 }),
+    el("span", {}, el("strong", { textContent: t.name, className: "ltr" }), ` (${t.type})`, el("br"),
+      el("span", { className: "muted ltr", textContent: [...(t.urls.length ? t.urls : t.hosts), t.code_path].filter(Boolean).join("  |  ") })))));
+  if (!scope.targets.length) $("targets").textContent = "لا توجد أهداف في هذا الملف.";
+  $("options").hidden = false;
+  refreshOptions();
+}
+
+function refreshOptions() {
+  if (!scope) return;
+  const targets = checked($("targets")), modules = checked($("modules"));
+  const allowed = scope.targets.filter(t => targets.includes(t.name) && t.type === "web" && t.allow_active_scan).map(t => t.name);
+  const canActivate = modules.includes("dast") && allowed.length > 0;
+  $("active").disabled = !canActivate;
+  if (!canActivate) $("active").checked = false;
+  $("active-hint").textContent = canActivate
+    ? `يعمل فقط على: ${allowed.join("، ")}. بقية الأهداف تُفحص دون هجمات.`
+    : "يتطلب اختيار DAST وهدفًا فيه allow_active_scan: true داخل ملف النطاق.";
+  const reason = running ? "يوجد فحص قيد التشغيل."
+    : !scope.authorized ? "ملف النطاق غير مصرّح."
+    : !targets.length ? "اختر هدفًا واحدًا على الأقل."
+    : !modules.length ? "اختر وحدة واحدة على الأقل." : "";
+  $("start").disabled = Boolean(reason);
+  $("start-hint").textContent = reason;
+}
+
+async function startRun() {
+  const active = $("active").checked;
+  if (active && !confirm("سيرسل الفحص النشط حمولات هجومية إلى التطبيق وقد يغيّر بياناته. هل الهدف نسخة محلية أو تجريبية تملكها؟")) return;
+  notice($("start-error"), "");
+  $("start").disabled = true;
+  try {
+    await api("/api/run", { method: "POST", body: JSON.stringify({
+      scope: loadedPath, targets: checked($("targets")), modules: checked($("modules")), active }) });
+    running = true;
+    poll();
+  } catch (e) {
+    notice($("start-error"), e.message);
+  }
+  refreshOptions();
+}
+
+// ---- progress ------------------------------------------------------------
+
+async function poll() {
+  clearTimeout(pollTimer);
+  try {
+    let { run } = await (await api(`/api/run?since=${logNext}`)).json();
+    if (!run) return;
+    if (run.id !== runId) {
+      const restart = logNext > 0;
+      runId = run.id;
+      logNext = 0;
+      $("log").textContent = "";
+      $("results").hidden = true;
+      if (restart) ({ run } = await (await api("/api/run?since=0")).json());
+    }
+    showRun(run);
+    running = run.state === "running";
+    refreshOptions();
+    if (!running) return showResults(run);
+  } catch (e) {
+    $("run-state").textContent = e instanceof TypeError ? "انقطع الاتصال بالخادم. تأكد أن نافذته ما زالت مفتوحة." : e.message;
+  }
+  pollTimer = setTimeout(poll, 1000);
+}
+
+function showRun(run) {
+  $("progress").hidden = false;
+  $("run-state").textContent = RUN[run.state] + (run.active ? " (الفحص النشط مطلوب)" : "");
+  notice($("run-error"), run.error);
+  $("steps").replaceChildren(...run.steps.map(s => el("tr", {},
+    el("td", {}, el("span", { className: "ltr", textContent: s.target })),
+    el("td", { textContent: s.module.toUpperCase() }),
+    el("td", { className: `state-${s.state}`, textContent: s.state === "pending" && run.state !== "running" ? "لم تعمل" : STEP[s.state] }),
+    el("td", { textContent: s.state === "done" ? s.count : "" }))));
+  if (run.log.length) {
+    const log = $("log"), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.append(run.log.join("\n") + "\n");
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+  logNext = run.log_next;
+}
+
+// ---- results -------------------------------------------------------------
+
+async function showResults(run) {
+  const report = await (await api("/api/report")).json();
+  const all = Object.values(report).flat();
+  // "Tool missing" and "tool failed" notes are gaps in coverage, not findings.
+  const gaps = all.filter(f => f.tags.includes("diagnostic"));
+  findings = all.filter(f => !f.tags.includes("diagnostic"));
+  severityFilter = null;
+
+  const lines = [
+    ...run.steps.filter(s => s.state === "failed").map(s => `${s.target}: ${s.module.toUpperCase()} فشلت، راجع السجل`),
+    ...gaps.map(f => `${f.target}: ${f.title}${f.description ? `. ${f.description}` : ""}`),
+  ];
+  $("gaps").hidden = !lines.length;
+  $("gaps").replaceChildren("أجزاء لم تُفحص، فغياب النتائج فيها لا يعني أنها سليمة:",
+    el("ul", {}, ...lines.map(l => el("li", { textContent: l, dir: "auto" }))));
+
+  $("owasp").replaceChildren(el("option", { value: "", textContent: "كل تصنيفات OWASP" }),
+    ...[...new Set(findings.map(f => f.owasp_category))].sort().map(c => el("option", { value: c, textContent: c })));
+  $("search").value = "";
+  $("results").hidden = false;
+  showFindings();
+}
+
+function showFindings() {
+  const isFP = f => f.status === "false_positive";
+  $("fp-label").textContent = `إظهار الإيجابيات الكاذبة (${findings.filter(isFP).length})`;
+  const visible = findings.filter(f => $("show-fp").checked || !isFP(f));
+
+  $("severities").replaceChildren(...SEVERITIES.map(([key, label]) => {
+    const button = el("button", { type: "button", className: `sev sev-${key}`,
+      textContent: `${label} ${visible.filter(f => f.severity === key).length}`,
+      onclick: () => {
+        severityFilter = severityFilter === key ? null : key;
+        showFindings();
+        $("severities").children[SEVERITIES.findIndex(s => s[0] === key)].focus();
+      } });
+    button.setAttribute("aria-pressed", severityFilter === key);
+    return button;
+  }));
+
+  const query = $("search").value.trim().toLowerCase(), owasp = $("owasp").value;
+  const rows = visible.filter(f => (!severityFilter || f.severity === severityFilter)
+    && (!owasp || f.owasp_category === owasp)
+    && (!query || [f.title, f.location, f.description, f.target, ...f.tags].join(" ").toLowerCase().includes(query)));
+  const rank = f => SEVERITIES.findIndex(s => s[0] === f.severity);
+  rows.sort((a, b) => isFP(a) - isFP(b) || rank(a) - rank(b));
+
+  $("findings").replaceChildren(...rows.map(findingRow));
+  $("empty").hidden = rows.length > 0;
+  $("empty").textContent = findings.length ? "لا توجد نتائج تطابق التصفية." : "لم تُسجَّل أي نتائج.";
+}
+
+function findingRow(f) {
+  const button = el("button", { type: "button", className: "title-btn", textContent: f.title, dir: "auto" });
+  button.setAttribute("aria-expanded", "false");
+  const row = el("tr", {},
+    el("td", { className: `sev sev-${f.severity}`, textContent: SEV_LABEL[f.severity] }),
+    el("td", {}, button, f.status === "false_positive" ? el("div", { className: "muted", textContent: "إيجابية كاذبة" }) : null),
+    el("td", {}, el("span", { className: "ltr", textContent: f.owasp_category === "UNMAPPED" ? "غير مصنّفة" : f.owasp_category })),
+    el("td", {}, el("span", { className: "ltr", textContent: f.location || "" })),
+    el("td", {}, el("span", { className: "ltr", textContent: f.target })),
+    el("td", { textContent: f.source_module.toUpperCase() }));
+  let detail = null;
+  button.onclick = () => {
+    if (detail) { detail.remove(); detail = null; }
+    else { detail = detailRow(f); row.after(detail); }
+    button.setAttribute("aria-expanded", String(Boolean(detail)));
+  };
+  return row;
+}
+
+function detailRow(f) {
+  const cell = el("td", { colSpan: 6, className: "detail" });
+  if (f.description) cell.append(el("p", { textContent: f.description, dir: "auto" }));
+  if (f.remediation) cell.append(el("p", {}, el("strong", { textContent: "المعالجة: " }), el("bdi", { textContent: f.remediation })));
+  if (f.cvss_score != null) cell.append(el("p", { textContent: `CVSS (تقريبي): ${f.cvss_score}` }));
+  for (const ref of f.references) {
+    const safe = /^https?:\/\//i.test(ref);
+    cell.append(el("p", { className: "ltr" }, safe
+      ? el("a", { href: ref, textContent: ref, target: "_blank", rel: "noopener noreferrer" }) : ref));
+  }
+  if (Object.keys(f.evidence).length) cell.append(el("pre", { textContent: JSON.stringify(f.evidence, null, 2) }));
+  return el("tr", {}, cell);
+}
+
+async function exportReport() {
+  const url = URL.createObjectURL(await (await api("/api/report")).blob());
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  el("a", { href: url, download: `nexus-report-${stamp}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---- start ---------------------------------------------------------------
+
+$("modules").append(...MODULES.map(([name, hint]) => el("label", { className: "choice" },
+  el("input", { type: "checkbox", value: name, checked: true }),
+  el("span", {}, el("strong", { textContent: name.toUpperCase() }), el("br"), el("span", { className: "muted", textContent: hint })))));
+$("load-scope").onclick = loadScope;
+$("scope-path").onkeydown = e => { if (e.key === "Enter") loadScope(); };
+$("options").addEventListener("change", refreshOptions);
+$("start").onclick = startRun;
+$("export").onclick = () => exportReport().catch(e => alert(e.message));
+$("owasp").onchange = $("search").oninput = $("show-fp").onchange = showFindings;
+
+(async () => {
+  try {
+    const { files } = await (await api("/api/scopes")).json();
+    $("scope-files").append(...files.map(value => el("option", { value })));
+    if (files.length) { $("scope-path").value = files[0]; await loadScope(); }
+  } catch (e) {
+    notice($("scope-notice"), e.message, "error");
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

@@ -156,7 +156,7 @@ def test_npm_audit_never_touches_checkout(monkeypatch, tmp_path):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         return subprocess.CompletedProcess(cmd, 1, json.dumps(NPM_AUDIT), "")
 
-    monkeypatch.setattr(sca_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     data = ScaModule()._run_npm_audit(src)
     assert "vulnerabilities" in data
     assert [c[0] for c in calls] == [["npm", "install"], ["npm", "audit"]]
@@ -168,7 +168,7 @@ def test_existing_lockfile_skips_generation(monkeypatch, tmp_path):
     (tmp_path / "package.json").write_text("{}")
     (tmp_path / "package-lock.json").write_text("{}")
     calls = []
-    monkeypatch.setattr(sca_mod.subprocess, "run", lambda cmd, **kw: calls.append(cmd[:2])
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(cmd[:2])
                         or subprocess.CompletedProcess(cmd, 0, '{"vulnerabilities": {}}', ""))
     ScaModule()._run_npm_audit(tmp_path)
     assert calls == [["npm", "audit"]]

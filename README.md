@@ -42,6 +42,8 @@ Foundation, static analysis, dependency scanning and DAST from the roadmap:
   active scan runs only with `--dast-active` *and* `allow_active_scan: true` on
   the target. nuclei runs with interactsh disabled and `dos` templates excluded.
 - **CWE → OWASP mapping** (`core/owasp_map.py`) shared by DAST/SCA.
+- **Local web UI** (`webui/`, `nexus_web.py`) — runs the same pipeline from the
+  browser: pick targets and modules, follow progress, browse and export findings.
 - **Minimal reporter** — JSON report + console summary.
 - **Benchmark** (`benchmark/`) — OWASP Juice Shop + ground truth + scoring.
 
@@ -54,6 +56,7 @@ existing pipeline without restructuring.
 core/            # finding schema, scope enforcement, module base, orchestrator
 modules/         # recon.py, sast.py, sca.py, dast.py, analysis.py
 reporting/       # JSON + console reporter
+webui/           # local web UI (FastAPI + one HTML page)
 scope/           # scope.example.yaml  (copy to scope.yaml and edit)
 knowledge_base/  # reserved for phase 4
 docs/            # DESIGN.md
@@ -72,7 +75,54 @@ pip install -r requirements.txt
 # reported as info findings, not crashes.
 ```
 
-## Usage
+## Web UI
+
+### Windows
+
+1. Install [Python 3.11+](https://www.python.org/downloads/windows/).
+2. Double-click **`start-web.bat`**. The first start creates `.venv` and installs
+   the requirements; then the browser opens <http://127.0.0.1:8765>.
+3. Copy `scope\scope.example.yaml` to `scope\scope.yaml`, list the targets **you
+   own** and set `authorized: true`. In YAML, write Windows paths with forward
+   slashes or single quotes: `code_path: C:/projects/xpark`.
+4. In the page, load that scope file, choose targets and modules, and start.
+   Keep the console window open while scanning; close it to stop the server.
+
+The same from PowerShell, without the batch file:
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe nexus_web.py
+```
+
+Optional tools; whatever is missing is listed above the results as not scanned:
+
+| Module | Needs |
+|--------|-------|
+| SAST   | semgrep (installed with the requirements) |
+| SCA    | [Node.js](https://nodejs.org/) for npm audit, [osv-scanner](https://google.github.io/osv-scanner/installation/) |
+| DAST   | [nuclei](https://github.com/projectdiscovery/nuclei) on `PATH`; Docker Desktop for ZAP |
+| Recon  | [nmap](https://nmap.org/download.html), for `network` targets only |
+
+For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
+**Settings → Resources → Network → Enable host networking** switched on.
+
+### Linux / macOS
+
+`python nexus_web.py` in the environment from *Install*. Options: `--port 9000`,
+`--no-browser`.
+
+### Safety
+
+- The server listens on `127.0.0.1` only (not configurable) and rejects
+  requests that do not come from its own page.
+- The scope gates are the CLI's: `authorized: true`, listed targets only, and
+  the active scan needs the toggle *and* `allow_active_scan: true` on the target.
+- One scan runs at a time. The page keeps the last one in memory only, so export
+  the report before you stop the server.
+
+## Usage (command line)
 
 1. Copy the example scope and edit it for assets **you own**:
 

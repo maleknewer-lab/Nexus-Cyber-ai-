@@ -17,7 +17,7 @@ logic.
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 from core.finding import Finding
 from core.module_base import Module
@@ -33,12 +33,23 @@ class Orchestrator:
     :class:`modules.analysis.AnalysisLayer`) is applied to each target's
     aggregated findings — de-duplicating, suppressing known false positives and
     classifying — before they are returned.
+
+    An optional ``on_progress(target_name, module_name, state, count)`` callback
+    is told when each module changes state: ``running``, ``done`` (with its
+    number of findings), ``failed`` or ``skipped``.
     """
 
-    def __init__(self, scope: Scope, modules: Sequence[Module], analysis=None) -> None:
+    def __init__(
+        self,
+        scope: Scope,
+        modules: Sequence[Module],
+        analysis=None,
+        on_progress: Optional[Callable[[str, str, str, int], None]] = None,
+    ) -> None:
         self.scope = scope
         self.modules = list(modules)
         self.analysis = analysis
+        self._progress = on_progress or (lambda target, module, state, count: None)
 
     def run_target(self, target_name: str) -> List[Finding]:
         """
@@ -60,17 +71,22 @@ class Orchestrator:
                     "Skipping module %r for target %r (type %s not supported)",
                     module.name, target.name, target.type.value,
                 )
+                self._progress(target.name, module.name, "skipped", 0)
                 continue
             log.info("Running module %r against %r", module.name, target.name)
+            self._progress(target.name, module.name, "running", 0)
             try:
                 module_findings = module.run(target, self.scope)
             except ScopeError:
                 # A scope violation inside a module is a safety stop — re-raise.
+                self._progress(target.name, module.name, "failed", 0)
                 raise
             except Exception as exc:  # noqa: BLE001 - isolate module failures
                 log.exception("Module %r failed on %r: %s", module.name, target.name, exc)
+                self._progress(target.name, module.name, "failed", 0)
                 continue
             log.info("Module %r produced %d finding(s)", module.name, len(module_findings))
+            self._progress(target.name, module.name, "done", len(module_findings))
             findings.extend(module_findings)
 
         if self.analysis is not None:

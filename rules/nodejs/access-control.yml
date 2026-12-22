@@ -71,5 +71,16 @@ rules:
           - patterns:
               - pattern: new $MODEL(req.body)
               - metavariable-regex: { metavariable: $MODEL, regex: '^[A-Z]' }
+          # Next.js: const body = await request.json(); prisma.user.update({ data: body })
+          - patterns:
+              - pattern-inside: |
+                  $BODY = await $REQ.json();
+                  ...
+              - pattern-either:
+                  - pattern: "$M.$F({..., data: $BODY, ...})"
+                  - pattern: "$M.$F({..., data: {..., ...$BODY, ...}, ...})"
+                  - pattern: $M.create($BODY, ...)
+                  - pattern: $M.insert($BODY, ...)
+                  - pattern: $M.findByIdAndUpdate($ID, $BODY, ...)
       # Hash functions also have update().
       - pattern-not: $H.createHash(...).update(...)

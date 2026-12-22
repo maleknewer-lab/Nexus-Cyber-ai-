@@ -118,3 +118,28 @@ pentest-framework/
 1. نوع التطبيقات (API / ويب كامل / موبايل)؟ ولغة/إطار الكود؟
 2. نبدأ بأي وحدة — Recon أم SAST؟
 3. أين سيُستضاف الكود (GitHub repo جديد؟ ضمن مجلد قائم)؟
+
+---
+
+## 9. دعم أطر ولغات أخرى
+
+وحدة AUTHZ مقسومة إلى جزأين حتى لا يحتاج كل إطار جديد إلى إعادة كتابتها:
+
+- **القارئ** (`modules/routes/<framework>.py`): يعرف إطاراً واحداً، ويستخرج نقاط الدخول من الكود
+  على شكل `Route`: الطريقة، والمسار، وخطوات التحقق قبله، وما يفعله بالمدخلات (`Facts`).
+- **الحكم وخطط الاختبار** (`modules/authz.py`): مشتركان بين كل الأطر.
+
+لإضافة إطار: اكتب صنفاً يرث `RouteReader`، واملأ `checks_login` و`checks_role` و`facts` لأن القارئ أدرى
+بلغته، ثم أضفه إلى `READERS` واحذفه من قائمة الأطر غير المدعومة في `modules/routes/__init__.py`.
+الإطار الموجود في المشروع دون قارئ يظهر في التقرير كجزء لم يُفحص.
+
+| الإطار | نقاط الدخول | ما يُعد تحققاً | القواعد الثابتة |
+|--------|-------------|----------------|-----------------|
+| Express، Next.js | منجز | منجز | `rules/nodejs` |
+| WordPress | `register_rest_route`، `wp_ajax_*` و`wp_ajax_nopriv_*`، `admin_post_*` | `permission_callback`، `current_user_can`، والـ nonce ضد CSRF فقط وليس بديلاً عن الصلاحية | `rules/php`: `$wpdb` دون `prepare`، مخرجات دون `esc_*`، رفع الملفات |
+| PHP (Laravel) | `routes/*.php` | `middleware('auth')`، policies، `authorize` | `rules/php` |
+| Python (Django، Flask، FastAPI) | `urls.py`، `@app.route`، `@router.get` | `login_required`، `permission_required`، `Depends` | `rules/python` |
+
+في مواقع WordPress تأتي أغلب الثغرات من الإضافات والقوالب القديمة لا من الكود الخاص، لذلك تبدأ
+المرحلة الخاصة بها بجرد الإضافات وإصداراتها ومقارنتها بقاعدة ثغرات، ثم قارئ المسارات. وفحص DAST
+يعمل على أي لغة لأنه يختبر التطبيق من الخارج.

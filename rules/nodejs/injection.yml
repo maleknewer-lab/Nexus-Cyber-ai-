@@ -21,6 +21,17 @@ rules:
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # Next.js: await request.json(), request.nextUrl, formData.get()
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.json()
+              - pattern: $REQ.formData()
+              - pattern: $REQ.nextUrl
+              - pattern: new URL($REQ.url)
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request)$' }
+      - patterns:
+          - pattern: $FORM.get(...)
+          - metavariable-regex: { metavariable: $FORM, regex: '(?i)^(form_?data|form|search_?params)$' }
     pattern-sanitizers: &numbers
       - pattern: Number(...)
       - pattern: parseInt(...)
@@ -80,6 +91,17 @@ rules:
               - pattern: $REQ.body
               - pattern: $REQ.query
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # Next.js: await request.json(), request.nextUrl, formData.get()
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.json()
+              - pattern: $REQ.formData()
+              - pattern: $REQ.nextUrl
+              - pattern: new URL($REQ.url)
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request)$' }
+      - patterns:
+          - pattern: $FORM.get(...)
+          - metavariable-regex: { metavariable: $FORM, regex: '(?i)^(form_?data|form|search_?params)$' }
     pattern-sanitizers:
       - pattern: Number(...)
       - pattern: parseInt(...)

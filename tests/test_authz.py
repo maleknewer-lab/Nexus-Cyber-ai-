@@ -7,7 +7,8 @@ from core.fingerprint import fingerprint
 from core.history import ScanRecord
 from core.scope import Scope
 from modules.authz import CHECKS, AuthzModule
-from modules.js_routes import Project, mask
+from modules.routes import read_routes
+from modules.routes.js_source import mask
 from reporting import html_report
 from reporting.scan_view import ScanView
 
@@ -133,7 +134,7 @@ def test_mask_keeps_positions_and_hides_what_is_not_code():
 
 
 def test_routes_are_followed_across_files(project):
-    routes = {f"{r.method} {r.path}": r for r in Project(project(APP)).routes()}
+    routes = {f"{r.method} {r.path}": r for r in read_routes(project(APP)).routes}
     assert set(routes) == {
         "POST /login", "DELETE /cache",
         "GET /api/bookings/:id", "GET /api/bookings/:id/notes", "POST /api/bookings/:id/notes",
@@ -161,7 +162,7 @@ app.get('/b', show);
 app.get(['/c', '/d'], ...guards, show);
 app.use('/a', requireLogin);
 """})
-    routes = {r.path: [c.label for c in r.middleware] for r in Project(path).routes()}
+    routes = {r.path: [c.label for c in r.middleware] for r in read_routes(path).routes}
     assert routes == {"/a/:id": ["requireLogin"], "/b": ["isLoggedIn"],
                       "/c": ["requireLogin", "requireRole('staff')"], "/d": ["requireLogin", "requireRole('staff')"]}
 
@@ -230,7 +231,7 @@ def test_fixing_a_route_changes_its_identity_but_moving_it_does_not(project):
 
 @pytest.mark.parametrize("files, title", [
     (None, "no code_path"),
-    ({"main.js": "Fastify().get('/x', f)"}, "no Express routes"),
+    ({"main.js": "Fastify().get('/x', f)"}, "no routes found"),
 ])
 def test_gaps_are_reported(project, files, title):
     f, = run(project(files) if files else None)

@@ -5,8 +5,8 @@ Whether user B may open user A's invoice, or whether a booking can be confirmed
 without paying, depends on what the application is *meant* to do. No scanner can
 decide that. This module does the part a machine can do:
 
-1. it maps the routes of an Express application from its source code
-   (:mod:`modules.js_routes`), with the login and role checks before each;
+1. it maps the routes of an application from its source code (:mod:`modules.routes`,
+   one reader per framework), with the login and role checks before each;
 2. it points out where a check that should be there is not visible;
 3. for each sensitive route it writes a manual test: accounts needed, steps,
    request to send, and what a safe or vulnerable answer looks like.
@@ -32,7 +32,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from core.finding import Finding, OwaspCategory, Severity
 from core.module_base import Module
 from core.scope import Scope, Target, TargetType
-from modules.js_routes import Call, Project, Route
+from modules.routes import Call, Route, read_routes
 
 MANUAL_TEST_TAG = "manual-test"
 
@@ -65,6 +65,12 @@ _AUTH_NAME = re.compile(
     r"auth(?!or(?!i))|log(?:ged)?_?in|signed_?in|jwt|passport|token|protect|(?<!frame)guard|current_?user|"
     r"(?:require|verify|ensure|check)_?(?:user|session)|deny|forbid", _I)
 _NOT_AUTH_NAME = re.compile(r"csrf|captcha|limit|upload|parser", _I)
+# /api/auth/[...nextauth] belongs to Auth.js; tRPC checks each operation (reported as a gap).
+_LIBRARY = re.compile(r"/auth/:\w+\*|/trpc/:")
+_READS = re.compile(r"(?:get|fetch|list|find|load|search|read|count|has|is)(?![a-z])")
+_PUBLIC_ACTION = re.compile(
+    r"(?:handle|do|submit|send)?_?(?:sign_?(?:in|up|out)|log_?(?:in|out)|register|forgot|reset_?password|authenticate|"
+    r"contact|magic_?link|newsletter)", _I)
 _ROLE_NAME = re.compile(
     r"admin|role|permi(?:t|ssion)|authorize(?!d)|(?:^|\.)can(?=[A-Z(]|$)|\bacl\b|rbac|ability|policy|owner|staff|"
     r"superuser|restrict|deny", _I)
@@ -87,6 +93,8 @@ _VALIDATES = re.compile(r"valid|schema|joi|zod|celebrate|dto|sanitize", _I)
 
 
 def _is_auth(call: Call) -> bool:
+    if call.checks_login is not None:
+        return call.checks_login
     named = bool(_AUTH_NAME.search(call.name)) and not _NOT_AUTH_NAME.search(call.name)
     if not call.body:
         return named or _is_role(call)
@@ -95,6 +103,8 @@ def _is_auth(call: Call) -> bool:
 
 
 def _is_role(call: Call) -> bool:
+    if call.checks_role is not None:
+        return call.checks_role
     if not call.body:
         return bool(_ROLE_NAME.search(call.name) or (_AUTH_NAME.search(call.name) and _ROLE.search(call.arguments)))
     return bool(_ROLE.search(call.body) and _REFUSES.search(call.body)) or bool(
@@ -216,7 +226,12 @@ class Hit:
 def assess(route: Route) -> List[Hit]:
     """What to look at on one route."""
     raw, words = _words(route.path)
-    changes = route.method != "GET"
+    action = route.method == "ACTION"
+    if action:  # its name says little, the file it is in more: app/admin/actions.ts
+        words |= _words(route.file.rsplit(".", 1)[0])[1]
+    if _LIBRARY.search(route.path):
+        return []
+    changes = not _READS.match(route.path) if action else route.method != "GET"
     handler, before = route.handler, route.middleware
     if _is_auth(handler) and (not handler.body or _PASSES_ON.search(handler.body)):
         # app.get('/x', isLoggedIn) alone: what answers is added elsewhere, e.g. by a library.
@@ -231,16 +246,18 @@ def assess(route: Route) -> List[Hit]:
         signed = _SIGNATURE.search(handler.body + behind + " ".join(c.name for c in before))
         return [Hit("authz-webhook", Severity.INFO if signed else Severity.MEDIUM)]
 
-    role = any(map(_is_role, before)) or bool(_ROLE.search(handler.body) and _REFUSES.search(handler.body)
+    facts = route.facts
+    role = any(map(_is_role, before)) or bool(handler.checks_role) or handler.checks_role is None and bool(_ROLE.search(handler.body) and _REFUSES.search(handler.body)
                                               and _USER.search(handler.body))
     # Names under which middleware hands the user on: req.member = ..., req.body.UserId = ...
     given = set(re.findall(r"\breq(?:uest)?\.(?:body\.|query\.|params\.)?(\w+)\s*=(?!=)", behind)) - {"body", "query", "params"}
-    knows_user = bool(_USER.search(handler.body)) or any(
+    knows_user = facts.uses_identity if facts else bool(_USER.search(handler.body)) or any(
         re.search(rf"\breq(?:uest)?\.(?:\w+\.)?{re.escape(name)}\b", handler.body) for name in given)
-    auth = role or knows_user or any(map(_is_auth, before)) or bool(_REFUSES_ANONYMOUS.search(handler.body))
+    auth = role or knows_user or any(map(_is_auth, before)) or (
+        bool(_REFUSES_ANONYMOUS.search(handler.body)) if handler.checks_login is None else handler.checks_login)
     admin = bool(words & _ADMIN)
-    public = bool(raw & _PUBLIC) and not admin
-    fields = _body_fields(handler.body)
+    public = bool(raw & _PUBLIC or action and _PUBLIC_ACTION.match(route.path)) and not admin
+    fields = facts.fields if facts else _body_fields(handler.body)
     hits: List[Hit] = []
 
     if not auth and not public and (changes or admin or words & _SENSITIVE):
@@ -249,15 +266,16 @@ def assess(route: Route) -> List[Hit]:
     elif auth and admin:
         hits.append(Hit("authz-privilege", Severity.INFO if role else Severity.MEDIUM))
     elif auth and not role and not public:
-        ids = [p for p in re.findall(r":(\w+)", route.path) if _ID_PARAM.search(p)]
-        ids += sorted(f for f in fields - given if _OWNER_FIELD.match(f))
+        ids = list(facts.ids) if facts else [p for p in re.findall(r":(\w+)", route.path) if _ID_PARAM.search(p)]
+        ids += [] if facts else sorted(f for f in fields - given if _OWNER_FIELD.match(f))
         if ids:
             unseen = not handler.body
             hits.append(Hit("authz-idor", Severity.INFO if knows_user or unseen else Severity.MEDIUM,
                             f"المعرّفات في الطلب: {', '.join(dict.fromkeys(ids))}."
                             + (" لم يُعثر على كود المسار، فلا يُعرف إن كان فيه تحقق." if unseen else "")))
 
-    if changes and not admin and _WHOLE_BODY.search(handler.body) and (
+    saves_all = facts.saves_whole_input if facts else _WHOLE_BODY.search(handler.body)
+    if changes and not admin and saves_all and (
             words & {"user", "account", "profile", "member", "customer", "me"} or raw & {"register", "signup"}):
         validated = any(_VALIDATES.search(c.name) for c in before)
         hits.append(Hit("authz-role-field", Severity.LOW if validated else Severity.MEDIUM))
@@ -285,12 +303,15 @@ class AuthzModule(Module):
         if not Path(target.code_path).is_dir():
             return [self._gap(target, "AUTHZ skipped: code_path not found",
                               f"code_path {target.code_path} is not a folder on this machine.")]
-        routes = Project(target.code_path).routes()
+        found = read_routes(target.code_path)
+        routes = found.routes
+        gaps = [self._gap(target, "AUTHZ: part of the application not read", text,
+                          # Not a coverage key: what was read still counts.
+                          "tool:other-framework" if routes else None) for text in found.gaps]
         if not routes:
-            return [self._gap(target, "AUTHZ: no Express routes found",
-                              "Only Express-style routes (app.get, router.post, ...) are understood. Other "
-                              "frameworks, such as NestJS, Fastify or Next.js, need a manual review.")]
-        findings = [self._inventory(target, routes)]
+            return gaps or [self._gap(target, "AUTHZ: no routes found",
+                                      "Express and Next.js applications are understood. Others need a manual review.")]
+        findings = [*gaps, self._inventory(target, routes)]
         for route in routes:
             findings += [self._finding(target, route, hit, routes) for hit in assess(route)]
         return findings
@@ -309,7 +330,12 @@ class AuthzModule(Module):
             description.append("لم يُعثر على مكان ربط هذا الراوتر بالتطبيق، فقد يكون المسار الكامل مختلفاً "
                                "وقد توجد تحققات قبله لا تظهر هنا.")
             severity = min(severity, Severity.LOW, key=lambda s: s.rank)
-        name = f"{route.method} {route.path}"
+        if route.unsure and hit.check == "authz-missing-auth":
+            description.append(f"في {route.unsure} تحقق مشروط بالمسار، فتأكد أنه يشمل هذا المسار.")
+            severity = min(severity, Severity.LOW, key=lambda s: s.rank)
+        if route.method == "ACTION":
+            description.append("يمكن استدعاء server action مباشرة بطلب POST، حتى لو كانت الصفحة التي تستخدمها محمية.")
+        name = route.name
         return Finding(
             # Isolated (LRI/PDI), or the slashes jump sides in the right-to-left title.
             title=f"{check.test if is_test else check.suspicion}: \u2066{name}\u2069",
@@ -338,7 +364,7 @@ class AuthzModule(Module):
         for r in sorted(routes, key=lambda r: (r.path, r.method)):
             guards = _guards(r.middleware)
             open_routes += not guards
-            lines.append(f"{r.method} {r.path}  [{', '.join(guards) or '-'}]  {r.file}:{r.line}")
+            lines.append(f"{r.name}  [{', '.join(guards) or '-'}]  {r.file}:{r.line}")
         return Finding(
             title="خريطة المسارات", severity=Severity.INFO, owasp_category=OwaspCategory.UNMAPPED,
             target=target.name, source_module=self.name,
@@ -346,10 +372,10 @@ class AuthzModule(Module):
                         "بين القوسين خطوات التحقق التي تسبق كل مسار.",
             evidence={"check_id": "authz-routes", "routes": lines}, tags=["authz-routes"])
 
-    def _gap(self, target: Target, title: str, description: str) -> Finding:
+    def _gap(self, target: Target, title: str, description: str, tag: Optional[str] = None) -> Finding:
         return Finding(
             title=title, severity=Severity.INFO, owasp_category=OwaspCategory.UNMAPPED, target=target.name,
-            source_module=self.name, description=description, tags=["authz", "diagnostic"])
+            source_module=self.name, description=description, tags=["authz", "diagnostic"] + ([tag] if tag else []))
 
 
 def _guards(middleware: Iterable[Call]) -> List[str]:
@@ -363,13 +389,20 @@ def _related(route: Route, routes: Sequence[Route]) -> List[str]:
         fixed = [p for p in r.path.split("/") if p and not p.startswith(":") and not re.fullmatch(r"api|rest|v\d+", p)]
         return fixed[0].lower() if fixed else None
 
-    return sorted({f"{r.method} {r.path}" for r in routes
-                   if r is not route and r.method != "GET" and resource(r) == resource(route)})[:15]
+    if route.method == "ACTION":
+        return sorted({r.name for r in routes if r is not route and r.method == "ACTION" and r.file == route.file})[:15]
+    return sorted({r.name for r in routes
+                   if r is not route and r.method != "ACTION" and r.method != "GET" and resource(r) == resource(route)})[:15]
 
 
 def _request(target: Target, route: Route, account: str) -> str:
+    if route.method == "ACTION":
+        # The id of an action is generated at build time, so there is no fixed request.
+        login = f"كوكيز الحساب {account}" if account else "دون كوكيز"
+        return (f"{route.path}: شغّلها من الصفحة، ثم من أدوات المطور (Network) انسخ الطلب بخيار Copy as cURL، "
+                f"وأعد إرساله {login} بعد تغيير القيم.")
     base = target.urls[0].rstrip("/") if target.urls else "BASE_URL"
-    path = re.sub(r":(\w+)(?:\([^)]*\))?\??", lambda m: f"{m.group(1).upper()}_OF_USER_A", route.path)
+    path = re.sub(r":(\w+)(?:\([^)]*\))?[?*]?", lambda m: f"{m.group(1).upper()}_OF_USER_A", route.path)
     curl = "curl.exe" if os.name == "nt" else "curl"  # "curl" is another command in PowerShell
     method = "POST" if route.method == "ALL" else route.method
     login = f' -H "Authorization: Bearer {account}"' if account else ""

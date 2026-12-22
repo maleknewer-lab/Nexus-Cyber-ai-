@@ -28,6 +28,18 @@
     <p class="muted">{{ row.label }}</p>
     <pre>{{ row.text }}</pre>
     {% endfor %}
+    {% set plan = f.evidence.get("test_plan") %}
+    {% if plan %}
+    <div class="plan">
+      <p><strong>خطة الاختبار اليدوي</strong> <span class="muted">(على نسخة محلية أو تجريبية فقط)</span></p>
+      <p><strong>التجهيز:</strong> {{ plan.setup }}</p>
+      <ol>{% for step in plan.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+      <pre>{{ plan.request }}</pre>
+      <p><strong>سليم إذا:</strong> {{ plan.safe }}</p>
+      <p><strong>ثغرة إذا:</strong> {{ plan.vulnerable }}</p>
+      {% if plan.related %}<p><strong>خطوات أخرى على المورد نفسه:</strong></p><pre>{{ plan.related | join("\n") }}</pre>{% endif %}
+    </div>
+    {% endif %}
     {% if f.references %}
     <p class="muted">مراجع</p>
     <ul class="plain ltr">

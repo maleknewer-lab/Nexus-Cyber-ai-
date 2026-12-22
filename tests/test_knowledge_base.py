@@ -39,6 +39,10 @@ def test_every_owasp_category_has_a_general_entry():
     (mk(module="recon", title="Missing security header: x-frame-options"), "clickjacking"),
     (mk(module="recon", title="Open port 22/tcp on 10.0.0.1"), "open-port"),
     (mk(tags=["CWE-918"]), "ssrf"),
+    # The path in the title is not about CSRF.
+    (mk(module="authz", title="x: GET /csrf/:id", tags=["CWE-862"], check="authz-missing-auth"), "missing-authorization"),
+    (mk(module="authz", tags=["CWE-841"], check="authz-workflow-test"), "business-logic"),
+    (mk(module="authz", tags=["CWE-345"], check="authz-webhook"), "webhook-signature"),
 ])
 def test_lookup(finding, expected):
     assert knowledge_base.lookup(finding).id == expected

@@ -1,5 +1,5 @@
 """
-SAST tests — semgrep is never actually invoked.
+SAST tests — semgrep is never actually invoked (tests/test_rules.py does that).
 
 The subprocess call is monkeypatched; we assert that canned semgrep JSON maps
 onto the unified Finding schema (severity, OWASP category, location) and that
@@ -119,3 +119,56 @@ def test_semgrep_errors_are_reported_as_a_gap(tmp_path, monkeypatch):
     scope = web_target_scope(tmp_path, tmp_path)
     finding, = SastModule().run(scope.authorize("app"), scope)
     assert "diagnostic" in finding.tags and "invalid configuration" in finding.description
+
+
+def semgrep_calls(monkeypatch, reachable):
+    calls = []
+    monkeypatch.setattr("shutil.which", lambda name: name)
+    monkeypatch.setattr(SastModule, "_registry_reachable", lambda self: reachable)
+    monkeypatch.setattr(SastModule, "_semgrep",
+                        lambda self, path, configs: calls.append(configs) or {"results": [], "errors": []})
+    return calls
+
+
+def test_bundled_rules_run_without_the_registry(tmp_path, monkeypatch):
+    calls = semgrep_calls(monkeypatch, reachable=False)
+    scope = web_target_scope(tmp_path, tmp_path)
+    module = SastModule()
+    target = scope.authorize("app")
+    gap, = module.run(target, scope)
+    (rules,), = calls
+    assert rules.endswith("nodejs") and "p/nodejs" in gap.description
+    assert {"diagnostic", "tool:registry"} <= set(gap.tags)
+    assert module.coverage(target) == {"semgrep": ["nexus-nodejs"]}
+
+
+def test_registry_packs_run_when_reachable(tmp_path, monkeypatch):
+    calls = semgrep_calls(monkeypatch, reachable=True)
+    scope = web_target_scope(tmp_path, tmp_path)
+    module = SastModule()
+    assert module.run(scope.authorize("app"), scope) == []
+    assert len(calls) == 2 and "p/nodejs" in calls[1]
+    assert module.coverage(scope.authorize("app"))["semgrep"][:2] == ["nexus-nodejs", "p/javascript"]
+
+
+def test_only_unreachable_packs_means_nothing_was_checked(tmp_path, monkeypatch):
+    semgrep_calls(monkeypatch, reachable=False)
+    scope = web_target_scope(tmp_path, tmp_path)
+    gap, = SastModule({"configs": ["p/nodejs"]}).run(scope.authorize("app"), scope)
+    assert "tool:semgrep" in gap.tags
+
+
+def test_own_rule_ids_do_not_depend_on_the_install_folder():
+    target = Scope.from_dict({"authorized": True, "targets": [{"name": "app", "type": "web"}]}).get_target("app")
+
+    def result(check, line=1):
+        return {"check_id": check, "path": "a.js", "start": {"line": line}, "extra": {"message": "m", "lines": "x"}}
+
+    findings = parse_semgrep_json({"results": [
+        result("C.tools.nexus.rules.nodejs.nexus-sql-string-building"),
+        result("C.tools.nexus.rules.nodejs.nexus-sql-injection"),
+        result("C.tools.nexus.rules.nodejs.nexus-sql-string-building", line=2),
+        result("javascript.lang.security.audit.x")]}, target)
+    # The vaguer rule gives way where both report the same line.
+    assert [f.evidence["check_id"] for f in findings] == [
+        "nexus-sql-injection", "nexus-sql-string-building", "javascript.lang.security.audit.x"]

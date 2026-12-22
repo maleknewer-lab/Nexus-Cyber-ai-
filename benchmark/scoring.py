@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Set
 
 from core.finding import Finding, FindingStatus
+from modules.authz import MANUAL_TEST_TAG
 
 
 @dataclass
@@ -81,6 +82,8 @@ def score(
     expected_all = {e["id"] for e in ground_truth.get("owasp_expected", [])}
     expected_detectable = _detectable_categories(ground_truth, active_modules)
 
+    # A test to do by hand has not detected anything.
+    findings = [f for f in findings if MANUAL_TEST_TAG not in f.tags]
     open_findings = [f for f in findings if f.status != FindingStatus.FALSE_POSITIVE]
     suppressed = sum(1 for f in findings if f.status == FindingStatus.FALSE_POSITIVE)
 

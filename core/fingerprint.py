@@ -6,6 +6,7 @@ neither can answer "is this the same issue as last time?". The fingerprint is
 built from what stays put instead:
 
 * SAST  — rule + file (relative to ``code_path``) + a hash of the matched code;
+* authz — check + route + file;
 * SCA   — package + advisory;
 * DAST  — ZAP rule + site, or nuclei template + URL without parameter values;
 * recon — title + location.
@@ -52,6 +53,8 @@ def _identity(f: Finding) -> List[str]:
             path, line = location, ""
         # Without the code the line number is the only thing left to go by.
         return [check, str(ev.get("path") or path), str(ev.get("code_hash") or f"line {line}")]
+    if f.source_module == "authz" and check:
+        return [check, str(ev.get("route") or ""), str(ev.get("path") or "")]
     if ev.get("tool") == "zap":
         parts = urlsplit(location)
         return [check, f"{parts.scheme}://{parts.netloc}"]

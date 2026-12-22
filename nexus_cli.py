@@ -11,7 +11,7 @@ Examples
     # List the targets declared in a scope file (no scanning).
     python nexus_cli.py --scope scope/scope.example.yaml --list
 
-    # Run every module (recon, SAST, SCA, DAST) over all authorized targets.
+    # Run every module (recon, SAST, AUTHZ, SCA, DAST) over all authorized targets.
     python nexus_cli.py --scope scope/scope.yaml --report out/findings.json
 
     # Run over one named target only.
@@ -44,6 +44,7 @@ from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from core.suppressions import SuppressionStore
 from modules.analysis import AnalysisLayer
+from modules.authz import AuthzModule
 from modules.dast import DastModule
 from modules.recon import ReconModule
 from modules.sast import SastModule
@@ -77,6 +78,7 @@ def build_modules(args: argparse.Namespace):
     pipeline = [
         ("recon", ReconModule(recon_opts)),
         ("sast", SastModule(sast_opts)),
+        ("authz", AuthzModule()),
         ("sca", ScaModule(sca_opts)),
         ("dast", DastModule(dast_opts)),
     ]
@@ -111,7 +113,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, help="HTTP timeout for recon (seconds).")
     parser.add_argument("--ports", help="Override nmap port list for network targets.")
     parser.add_argument("--semgrep-config", action="append",
-                        help="Override semgrep config (repeatable), e.g. p/nodejs.")
+                        help="Override semgrep config (repeatable), e.g. p/nodejs. Default: the "
+                             "bundled rules (nexus-nodejs) plus registry packs.")
     parser.add_argument("--sca-tool", action="append", choices=["npm-audit", "osv-scanner"],
                         help="Restrict SCA to these tools (repeatable). Default: both.")
     parser.add_argument("--dast-tool", action="append", choices=["zap", "nuclei"],
@@ -122,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--nuclei-templates", action="append",
                         help="nuclei template path/dir to use (repeatable).")
     parser.add_argument("--skip-module", action="append",
-                        choices=["recon", "sast", "sca", "dast"],
+                        choices=["recon", "sast", "authz", "sca", "dast"],
                         help="Skip a module (repeatable), e.g. --skip-module dast.")
     parser.add_argument("--suppress-rule", action="append",
                         help="Rule id to mark as false positive (repeatable).")
@@ -134,6 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    # Some titles are Arabic, and a Windows console cannot always print them.
+    sys.stdout.reconfigure(errors="replace")
 
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,

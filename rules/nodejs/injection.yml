@@ -1,0 +1,189 @@
+# Data from the HTTP request that reaches an interpreter: SQL, MongoDB, a shell
+# or JavaScript itself. Follows the data within one function.
+rules:
+  - id: nexus-sql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      SQL injection: request data becomes part of the SQL text. Pass it as a
+      query parameter instead.
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+    mode: taint
+    pattern-sources: &request
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+    pattern-sanitizers: &numbers
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($SQL, ...)
+              - pattern: $DB.execute($SQL, ...)
+              - pattern: $DB.raw($SQL, ...)
+              - pattern: $DB.whereRaw($SQL, ...)
+              - pattern: $DB.orderByRaw($SQL, ...)
+              - pattern: $DB.literal($SQL)
+              - pattern: $DB.$queryRawUnsafe($SQL, ...)
+              - pattern: $DB.$executeRawUnsafe($SQL, ...)
+          - focus-metavariable: $SQL
+
+  - id: nexus-sql-string-building
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      SQL text is assembled from a variable. If a user can influence it, this is
+      SQL injection. Pass values as query parameters.
+    metadata:
+      cwe: ["CWE-89"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $DB.query(`...${$X}...`, ...)
+          - pattern: $DB.query("$S" + $X, ...)
+          - pattern: $DB.query("$S" + $X + ..., ...)
+          - pattern: $DB.execute(`...${$X}...`, ...)
+          - pattern: $DB.execute("$S" + $X, ...)
+          - pattern: $DB.raw(`...${$X}...`, ...)
+          - pattern: $DB.$queryRawUnsafe(`...${$X}...`, ...)
+          - pattern: $DB.$executeRawUnsafe(`...${$X}...`, ...)
+      # Request data is the rule above; CONSTANTS and numbers are harmless.
+      - metavariable-regex: { metavariable: $X, regex: '^(?!(?:req|request|ctx)\.)(?![A-Z][A-Z0-9_]*$)(?!(?:Number|parseInt)\().*' }
+      - pattern-regex: '(?i)\b(select|insert|update|delete|where|from|order by)\b'
+
+  - id: nexus-nosql-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      NoSQL injection: request data is used in a MongoDB filter without fixing its
+      type, so a client can send an operator such as {"$ne": null}.
+    metadata:
+      cwe: ["CWE-943"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    mode: taint
+    # Not req.params: Express always parses those as strings.
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: String(...)
+      - pattern: $X.toString(...)
+      - pattern: $X.trim(...)
+      - pattern: $X.toLowerCase(...)
+      - pattern: new ObjectId(...)
+      - pattern: new $M.Types.ObjectId(...)
+      - pattern: "`...`"
+      - pattern: "{$eq: ...}"
+      - pattern: sanitize(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: typeof $X
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $M.find($Q, ...)
+              - pattern: $M.findOne($Q, ...)
+              - pattern: $M.findOneAndUpdate($Q, ...)
+              - pattern: $M.findOneAndDelete($Q, ...)
+              - pattern: $M.updateOne($Q, ...)
+              - pattern: $M.updateMany($Q, ...)
+              - pattern: $M.deleteOne($Q, ...)
+              - pattern: $M.deleteMany($Q, ...)
+              - pattern: $M.countDocuments($Q, ...)
+          # Sequelize, TypeORM and Prisma filters, and Array.prototype.find.
+          - pattern-not: "$M.$F({..., where: ..., ...}, ...)"
+          - pattern-not: "$M.$F(($A) => ..., ...)"
+          - pattern-not: "$M.$F(function (...) { ... }, ...)"
+          - focus-metavariable: $Q
+
+  - id: nexus-nosql-where
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "NoSQL injection: $where runs JavaScript in the database and is built from a variable."
+    metadata:
+      cwe: ["CWE-943"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    patterns:
+      - pattern: "{..., $where: $CODE, ...}"
+      - pattern-not: "{..., $where: '...', ...}"
+      - pattern-not: "{..., $where: function (...) { ... }, ...}"
+
+  - id: nexus-command-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Command injection: request data reaches a shell command. Use execFile or
+      spawn with a fixed program and an argument list.
+    metadata:
+      cwe: ["CWE-78"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+    mode: taint
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec($CMD, ...)
+              - pattern: execSync($CMD, ...)
+              - pattern: $CP.exec($CMD, ...)
+              - pattern: $CP.execSync($CMD, ...)
+              - pattern: spawn($CMD, ...)
+              - pattern: spawnSync($CMD, ...)
+              - pattern: $CP.spawn($CMD, ...)
+              - pattern: $CP.spawnSync($CMD, ...)
+              - pattern: execFile($CMD, ...)
+              - pattern: "spawn($_, $CMD, {..., shell: true, ...})"
+              - pattern: "$CP.spawn($_, $CMD, {..., shell: true, ...})"
+          - focus-metavariable: $CMD
+          # Not RegExp.prototype.exec.
+          - metavariable-regex: { metavariable: $CP, regex: '(?i)^(cp|child_?process|child|proc|shell|shelljs)$' }
+      - patterns:
+          - pattern-either:
+              - pattern: exec($CMD, ...)
+              - pattern: execSync($CMD, ...)
+              - pattern: spawn($CMD, ...)
+              - pattern: spawnSync($CMD, ...)
+              - pattern: execFile($CMD, ...)
+              - pattern: "spawn($_, $CMD, {..., shell: true, ...})"
+          - focus-metavariable: $CMD
+
+  - id: nexus-code-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Code injection: request data is executed as JavaScript."
+    metadata:
+      cwe: ["CWE-95"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+    mode: taint
+    pattern-sources: *request
+    pattern-sanitizers: *numbers
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - pattern: vm.runInNewContext(...)
+      - pattern: vm.runInThisContext(...)
+      - pattern: vm.runInContext(...)
+      - pattern: new vm.Script(...)

@@ -99,4 +99,11 @@ def test_real_ground_truth_module_coverage():
     assert "sca" in a06["detectable_by"] and "sast" not in a06["detectable_by"]
     full = scoring.score([], gt, ["recon", "sast", "sca", "dast"])
     assert full.expected_detectable == full.expected_total == len(gt["owasp_expected"])
-    assert scoring.score([], gt, ["sast"]).expected_detectable == 4
+    assert scoring.score([], gt, ["sast"]).expected_detectable == 7
+
+
+def test_manual_tests_do_not_count_as_detected():
+    todo = mk_mod(OwaspCategory.A03_INJECTION, "authz")
+    todo.tags = ["manual-test"]
+    result = scoring.score([todo], GROUND_TRUTH, ["sast"])
+    assert result.detected == [] and result.total_open == 0

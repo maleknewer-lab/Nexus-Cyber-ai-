@@ -1,0 +1,77 @@
+# File paths and names chosen by the client.
+rules:
+  - id: nexus-path-traversal
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Path traversal: request data chooses a file on the server, so "../" can lead
+      outside the intended folder.
+    metadata:
+      cwe: ["CWE-22"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+              - pattern: $REQ.file.originalname
+              - pattern: $REQ.files
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - pattern: basename(...)
+      - pattern: sanitizeFilename(...)
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      # "resolved.startsWith(root)" and allow-list checks.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $X.startsWith(...)
+              - pattern: $LIST.includes($X)
+              - pattern: $LIST.has($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $FS.readFile($P, ...)
+              - pattern: $FS.readFileSync($P, ...)
+              - pattern: $FS.writeFile($P, ...)
+              - pattern: $FS.writeFileSync($P, ...)
+              - pattern: $FS.appendFile($P, ...)
+              - pattern: $FS.createReadStream($P, ...)
+              - pattern: $FS.createWriteStream($P, ...)
+              - pattern: $FS.unlink($P, ...)
+              - pattern: $FS.unlinkSync($P, ...)
+              - pattern: $FS.rm($P, ...)
+              - pattern: $FS.rmSync($P, ...)
+              - pattern: $FS.readdir($P, ...)
+              - pattern: $FS.readdirSync($P, ...)
+              - pattern: $RES.sendFile($P, ...)
+              - pattern: $RES.download($P, ...)
+          # With a root, Express itself refuses to leave the folder.
+          - pattern-not: "$RES.sendFile($P, {..., root: ..., ...}, ...)"
+          - pattern-not: "$RES.download($P, $N, {..., root: ..., ...}, ...)"
+          - focus-metavariable: $P
+
+  - id: nexus-upload-client-filename
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Uploaded file is stored under the name the client sent. Generate the name on
+      the server and check the file type.
+    metadata:
+      cwe: ["CWE-434"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-inside: "multer.diskStorage({...})"
+      - pattern-either:
+          - pattern: $CB($E, $FILE.originalname)
+          - pattern: $CB($E, `...${$FILE.originalname}...`)
+          - pattern: $CB($E, $A + $FILE.originalname)

@@ -13,9 +13,9 @@ Modes
     # no running container.
     python benchmark/run_benchmark.py --sast-only
 
-    # Static: SAST + dependency scan (SCA needs npm and/or osv-scanner and
+    # Static: SAST + route checks + dependency scan (SCA needs npm and/or osv-scanner and
     # access to their advisory databases), still no running container.
-    python benchmark/run_benchmark.py --modules sast,sca
+    python benchmark/run_benchmark.py --modules sast,authz,sca
 
     # Full (recon + SAST + SCA + DAST) — requires the Juice Shop container:
     #   docker compose -f benchmark/docker-compose.yml up -d
@@ -40,6 +40,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from core.orchestrator import Orchestrator          # noqa: E402
 from core.scope import Scope                         # noqa: E402
 from modules.analysis import AnalysisLayer           # noqa: E402
+from modules.authz import AuthzModule                # noqa: E402
 from modules.dast import DastModule                  # noqa: E402
 from modules.recon import ReconModule                # noqa: E402
 from modules.sast import SastModule                  # noqa: E402
@@ -49,7 +50,7 @@ from benchmark import scoring                        # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
-ALL_MODULES = ("recon", "sast", "sca", "dast")
+ALL_MODULES = ("recon", "sast", "authz", "sca", "dast")
 
 
 def build_modules(names, sast_config=None, dast_active=False):
@@ -57,6 +58,7 @@ def build_modules(names, sast_config=None, dast_active=False):
     factories = {
         "recon": lambda: ReconModule(),
         "sast": lambda: SastModule({"configs": sast_config} if sast_config else {}),
+        "authz": lambda: AuthzModule(),
         "sca": lambda: ScaModule(),
         "dast": lambda: DastModule({"active": dast_active}),
     }
@@ -74,15 +76,15 @@ def main(argv=None) -> int:
     parser.add_argument("--target", default="juice-shop")
     parser.add_argument("--modules", default=",".join(ALL_MODULES),
                         help="Comma-separated modules to run (default: all = "
-                             "recon,sast,sca,dast). recon and dast need the running container.")
+                             "recon,sast,authz,sca,dast). recon and dast need the running container.")
     parser.add_argument("--sast-only", action="store_true",
                         help="Shortcut for --modules sast (no running container required).")
     parser.add_argument("--dast-active", action="store_true",
                         help="Let DAST run ZAP's active scan (the benchmark scope opts in).")
     parser.add_argument("--sast-config", action="append",
                         help="Override semgrep config(s), e.g. a local ruleset. "
-                             "Default: the module's registry packs (needs semgrep.dev). "
-                             "Use benchmark/rules/nodejs-basic.yml for offline runs.")
+                             "Default: the bundled rules plus registry packs "
+                             "(those need semgrep.dev and are skipped without it).")
     parser.add_argument("--report", help="Write the JSON benchmark result here.")
     args = parser.parse_args(argv)
 

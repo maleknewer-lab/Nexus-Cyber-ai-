@@ -1,0 +1,75 @@
+# Access-control mistakes that show in a single place. Whether a route has a login
+# or role check at all depends on where its router is mounted, often in another
+# file, which semgrep rules cannot follow: modules/authz.py does that.
+rules:
+  - id: nexus-client-controlled-role
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The permission check trusts a value the client sends, so any user can claim
+      the role. Take the role from the verified session or token.
+    metadata:
+      cwe: ["CWE-863"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $REQ.$PART.$ROLE === $V
+          - pattern: $REQ.$PART.$ROLE == $V
+          - pattern: $REQ.$PART.$ROLE !== $V
+          - pattern: $REQ.$PART.$ROLE != $V
+          - pattern: $REQ.$PART["$ROLE"] === $V
+          - pattern: $REQ.$PART["$ROLE"] == $V
+          - pattern: $REQ.$PART["$ROLE"] !== $V
+          - pattern: $REQ.$PART["$ROLE"] != $V
+          - pattern: if ($REQ.$PART.$ROLE) { ... }
+          - pattern: if (!$REQ.$PART.$ROLE) { ... }
+      - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx)$' }
+      - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params|headers|cookies)$' }
+      - metavariable-regex: { metavariable: $ROLE, regex: '(?i)^(x-)?(user-?)?(role|roles|is_?admin|admin|user_?type|permissions?|is_?superuser)$' }
+      # Validating a role that an administrator assigns is not a permission check.
+      - pattern-not: $REQ.$PART.$ROLE === undefined
+      - pattern-not: $REQ.$PART.$ROLE == null
+
+  - id: nexus-jwt-decoded-not-verified
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      jwt.decode() does not check the signature. If the result decides who the user
+      is, anyone can forge it. Use jwt.verify().
+    metadata:
+      cwe: ["CWE-347"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: LOW
+    pattern-either:
+      - pattern: jwt.decode(...)
+      - pattern: jsonwebtoken.decode(...)
+
+  - id: nexus-mass-assignment
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Mass assignment: the whole request body is saved, so a client can add fields
+      such as role or price. Copy the allowed fields by name.
+    metadata:
+      cwe: ["CWE-915"]
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $M.create(req.body, ...)
+          - pattern: $M.insertOne(req.body, ...)
+          - pattern: $M.insertMany(req.body, ...)
+          - pattern: $M.update(req.body, ...)
+          - pattern: $M.findByIdAndUpdate($ID, req.body, ...)
+          - pattern: $M.findOneAndUpdate($Q, req.body, ...)
+          - pattern: $M.updateOne($Q, req.body, ...)
+          - pattern: "$M.$F(..., {..., $set: req.body, ...}, ...)"
+          - pattern: "$M.$F({..., data: req.body, ...})"
+          - pattern: "$M.create({..., ...req.body, ...}, ...)"
+          - pattern: Object.assign($TARGET, req.body)
+          - patterns:
+              - pattern: new $MODEL(req.body)
+              - metavariable-regex: { metavariable: $MODEL, regex: '^[A-Z]' }
+      # Hash functions also have update().
+      - pattern-not: $H.createHash(...).update(...)

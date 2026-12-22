@@ -44,6 +44,13 @@ targets:
     # Intrusive DAST (ZAP active scan = attack payloads) needs BOTH this opt-in
     # AND the --dast-active CLI flag. Leave false for anything shared/production.
     allow_active_scan: false
+    # A proof-of-concept (PoC) exploit is generated for every finding, but it is
+    # EXECUTED only against a local copy. Loopback hosts (localhost / 127.0.0.1)
+    # count as local automatically. For a local copy on a non-loopback host you
+    # own (e.g. a VM named app.internal), set is_local: true — the runner still
+    # verifies the host resolves to a loopback/private address. Never set this on
+    # a shared or production target; `nexus --run-poc` fails closed otherwise.
+    is_local: true
     notes: "Run the app under Docker locally before scanning. No production hosts."
 
   # ---- WEB application (second owned app) ----------------------------------

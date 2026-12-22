@@ -49,6 +49,7 @@ from modules.dast import DastModule
 from modules.recon import ReconModule
 from modules.sast import SastModule
 from modules.sca import ScaModule
+import poc as poc_gen
 from reporting import html_report, reporter
 from reporting.scan_view import AUTO, NONE, load_view
 
@@ -131,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Rule id to mark as false positive (repeatable).")
     parser.add_argument("--no-analysis", action="store_true",
                         help="Skip the analysis layer (raw findings).")
+    parser.add_argument("--no-poc", action="store_true",
+                        help="Do not generate proof-of-concept (PoC) exploits for findings.")
+    parser.add_argument("--run-poc", action="store_true",
+                        help="Execute runnable PoCs — ONLY against local copies "
+                             "(loopback host or `is_local: true` in scope.yaml). "
+                             "Fail-closed: refused on any non-local target.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging.")
     return parser
 
@@ -176,6 +183,17 @@ def main(argv=None) -> int:
     except ScopeError as exc:
         print(f"Scope violation (aborted): {exc}", file=sys.stderr)
         return 3
+
+    if not args.no_poc:
+        made = poc_gen.annotate_results(results)
+        if made:
+            print(f"Generated {made} proof-of-concept (PoC) exploit(s).")
+        if args.run_poc:
+            ran = poc_gen.run_results(results, scope, allow_run=True)
+            print(f"Ran {ran} PoC(s) against local targets "
+                  "(non-local targets refused, fail-closed).")
+    elif args.run_poc:
+        print("--run-poc ignored because --no-poc disabled PoC generation.", file=sys.stderr)
 
     print(reporter.summary(results))
     if args.report:

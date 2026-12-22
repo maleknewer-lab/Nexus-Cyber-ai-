@@ -61,6 +61,12 @@ class Target:
     allow_active_scan:
         Opt-in for intrusive DAST (ZAP active scan, i.e. attack payloads).
         Defaults to ``False`` — fail-closed: without it only passive DAST runs.
+    is_local:
+        Declares this target is a *local copy you own* (e.g. a Docker clone on
+        your machine). Only then may a generated PoC be executed against it, and
+        only after the host is confirmed to resolve to a loopback/private
+        address. Defaults to ``False`` — fail-closed. Loopback hosts
+        (127.0.0.1 / localhost / ::1) are treated as local even without it.
     description / owner / notes:
         Free-form metadata for the report and the audit trail.
     """
@@ -71,6 +77,7 @@ class Target:
     urls: List[str] = field(default_factory=list)
     code_path: Optional[str] = None
     allow_active_scan: bool = False
+    is_local: bool = False
     description: str = ""
     owner: str = ""
     notes: str = ""
@@ -154,6 +161,7 @@ class Scope:
                 code_path=(str(entry["code_path"]) if entry.get("code_path") else None),
                 # Only a literal YAML `true` opts in; strings like "yes" do not.
                 allow_active_scan=entry.get("allow_active_scan") is True,
+                is_local=entry.get("is_local") is True,
                 description=str(entry.get("description", "")),
                 owner=str(entry.get("owner", "")),
                 notes=str(entry.get("notes", "")),

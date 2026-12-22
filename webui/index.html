@@ -81,6 +81,8 @@ pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid
 .plan { border-inline-start: 3px solid var(--accent); padding-inline-start: 14px; margin: 8px 0 12px; }
 .plan ol { margin: 0 0 8px; padding-inline-start: 22px; }
 .plan pre { margin-bottom: 8px; }
+.poc { border-inline-start: 3px solid var(--high); padding-inline-start: 14px; margin: 8px 0 12px; }
+.poc-warn { color: var(--high); font-weight: 600; }
 summary { cursor: pointer; margin-top: 14px; }
 </style>
 </head>
@@ -520,13 +522,39 @@ function detailRow(f) {
     cell.append(el("p", { className: "ltr" }, safe
       ? el("a", { href: ref, textContent: ref, target: "_blank", rel: "noopener noreferrer" }) : ref));
   }
-  const { code_hash, suppressed_by, suppressed_reason, test_plan: plan, routes, ...evidence } = f.evidence;
+  const { code_hash, suppressed_by, suppressed_reason, test_plan: plan, poc, routes, ...evidence } = f.evidence;
+  if (poc) cell.append(pocBlock(poc));
   if (plan) cell.append(testPlan(plan));
   if (routes) cell.append(el("pre", { textContent: routes.join("\n") }));
   if (suppressed_reason) cell.append(el("p", {}, el("strong", { textContent: "سبب الكبت: " }), el("bdi", { textContent: suppressed_reason })));
   if (Object.keys(evidence).length) cell.append(el("pre", { textContent: JSON.stringify(evidence, null, 2) }));
   cell.append(markControls(f));
   return el("tr", {}, el("td", { colSpan: 6 }, cell));
+}
+
+function pocBlock(poc) {
+  const line = (label, text) => el("p", {}, el("strong", { textContent: `${label}: ` }), text);
+  const children = [
+    el("p", {},
+      el("strong", { textContent: "كود إثبات الاستغلال (PoC) " }),
+      poc.runnable ? el("span", { className: "badge", textContent: "قابل للتشغيل" }) : null,
+      el("span", { className: "muted", textContent: ` (${poc.vuln_type})` })),
+    el("p", { className: "poc-warn", textContent: poc.warning, dir: "auto" }),
+  ];
+  if (poc.summary) children.push(el("p", { textContent: poc.summary, dir: "auto" }));
+  children.push(el("pre", { className: "ltr", textContent: poc.content }));
+  if (poc.expected) children.push(line("متوقع", el("bdi", { textContent: poc.expected })));
+  const run = poc.run;
+  if (run && run.status === "ran") {
+    children.push(el("p", { className: "muted", textContent:
+      `شُغّل على نسخة محلية — ${run.ran_against} → HTTP ${run.status_code}` }));
+    if (run.location) children.push(el("p", { className: "muted ltr", textContent: `Location: ${run.location}` }));
+    if (run.response_snippet) children.push(el("pre", { className: "ltr", textContent: run.response_snippet }));
+  } else if (run && (run.status === "refused" || run.status === "error")) {
+    children.push(el("p", { className: "muted" }, el("strong", { textContent: "لم يُشغَّل: " }),
+      el("bdi", { textContent: run.detail })));
+  }
+  return el("div", { className: "poc" }, ...children);
 }
 
 function testPlan(plan) {

@@ -16,6 +16,7 @@ from typing import List, Optional, Sequence
 from core.history import ScanHistory, ScanRecord, utc_now
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
+import poc as poc_gen
 from nexus_cli import build_analysis, build_modules, build_parser
 
 MODULES = ("recon", "sast", "authz", "sca", "dast")
@@ -144,6 +145,12 @@ class RunManager:
             record.error = str(exc) or type(exc).__name__
             log.exception("Scan failed: %s", exc)
         finally:
+            # Generate PoCs for whatever was found (pure/offline; never executed
+            # from the web UI — running a PoC is a CLI, local-only action).
+            try:
+                poc_gen.annotate_results(record.results)
+            except Exception as exc:  # noqa: BLE001 - PoCs are a nice-to-have, not the scan
+                log.error("Could not generate PoCs: %s", exc)
             record.finished_at = utc_now()
             record.state = state
             record.coverage, record.failed_steps = orchestrator.coverage, orchestrator.failed

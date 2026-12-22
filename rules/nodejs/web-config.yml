@@ -87,6 +87,15 @@ rules:
               - pattern-not: "$RES.cookie(\"$NAME\", $VALUE, {..., ...$OPTS, ...})"
           - pattern: "$RES.cookie(\"$NAME\", $VALUE, {..., httpOnly: false, ...})"
           - pattern: "$RES.cookie(\"$NAME\", $VALUE, {..., secure: false, ...})"
+          # Next.js: (await cookies()).set(...), response.cookies.set(...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $STORE.set("$NAME", $VALUE)
+                  - patterns:
+                      - pattern: "$STORE.set(\"$NAME\", $VALUE, {...})"
+                      - pattern-not: "$STORE.set(\"$NAME\", $VALUE, {..., httpOnly: $H, ..., secure: $S, ...})"
+                      - pattern-not: "$STORE.set(\"$NAME\", $VALUE, {..., ...$OPTS, ...})"
+              - metavariable-regex: { metavariable: $STORE, regex: '(?i).*cookie.*' }
       - metavariable-regex: { metavariable: $NAME, regex: '(?i).*(sess|sid|auth|token|jwt|user|remember|login).*' }
 
   - id: nexus-session-cookie-settings

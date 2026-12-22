@@ -68,7 +68,7 @@ base, custom rules and assisted authorization testing from the roadmap:
 
 ```
 core/            # finding schema, scope, orchestrator, scan history, false-positive marks
-modules/         # recon.py, sast.py, authz.py, js_routes.py, sca.py, dast.py, analysis.py
+modules/         # recon.py, sast.py, authz.py, routes/ (one reader per framework), sca.py, dast.py, analysis.py
 rules/           # bundled semgrep rules
 reporting/       # HTML, JSON and console reports
 webui/           # local web UI (FastAPI + one HTML page)
@@ -169,8 +169,8 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
 ## Authorization and business-logic tests
 
 Whether user B may open user A's invoice depends on what the application is meant
-to do, so no scanner can decide it. The `authz` module reads the Express routes from
-`code_path`, follows routers across files, and sees which login and role checks run
+to do, so no scanner can decide it. The `authz` module reads the routes from
+`code_path`, follows names across files, and sees which login and role checks run
 before each route. It then reports, in the same Finding format as everything else:
 
 - **suspicions** (low to high): no check is visible — missing login, admin route
@@ -185,9 +185,16 @@ the tests yourself, on a local or staging copy. A suspicion is not a confirmed
 vulnerability. When a test shows the route is safe, mark the finding as a false
 positive with that reason, and it stays quiet in later scans.
 
-Limits: only Express-style routes (`app.get`, `router.post`, `.route()`), not NestJS,
-Fastify or Next.js; routers loaded dynamically are reported with their mount point
-unknown.
+| Framework | What is read |
+|-----------|--------------|
+| Express | `app.get`, `router.post`, `.route()`, `app.use`, routers across files |
+| Next.js | `app/**/route.ts`, `pages/api`, server actions, `middleware.ts` / `proxy.ts` with matcher, monorepos |
+
+Others (NestJS, Fastify, WordPress, Laravel, Django, Flask, FastAPI, ...) are
+recognised and listed as not scanned. [`docs/DESIGN.md`](docs/DESIGN.md) describes how
+to add one. Further limits: Express routers loaded dynamically are reported with their
+mount point unknown; tRPC and GraphQL operations are not read one by one; a Next.js page
+that shows data without a login check is not reported.
 
 ## History, comparison and false positives
 

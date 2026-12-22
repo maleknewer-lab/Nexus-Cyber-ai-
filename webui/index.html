@@ -35,7 +35,8 @@ legend, .label { font-weight: 600; padding: 0; margin-bottom: 6px; display: bloc
 .muted { color: var(--muted); font-size: 13.5px; }
 .ltr { direction: ltr; unicode-bidi: isolate; }
 input[type=text], input[type=search], select, button { max-width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
-input[type=text] { flex: 1 1 220px; min-width: 0; direction: ltr; text-align: left; font-family: Consolas, monospace; font-size: 14px; }
+#scope-path { direction: ltr; text-align: left; }
+input[type=text] { flex: 1 1 220px; min-width: 0; font-family: Consolas, monospace; font-size: 14px; }
 input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin: 4px 0 0; flex: none; }
 button { cursor: pointer; }
 button:disabled, input:disabled + span { cursor: not-allowed; opacity: .55; }
@@ -67,6 +68,14 @@ th { font-size: 13.5px; color: var(--muted); font-weight: 600; white-space: nowr
 pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 8px 0 0; font: 12.5px/1.55 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 300px; }
 .filters { margin-bottom: 12px; }
 .filters button[aria-pressed=true] { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+/* Long text in the details must not widen the table. */
+.detail { contain: inline-size; white-space: normal; }
+.badge { font-size: 12.5px; border: 1px solid currentColor; border-radius: 4px; padding: 0 7px; white-space: nowrap; margin-inline-start: 6px; color: var(--high); }
+.button { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; color: inherit; text-decoration: none; }
+.changes ul { margin: 6px 0 0; padding-inline-start: 20px; }
+.changes li { overflow-wrap: anywhere; }
+#history { max-height: 340px; overflow-y: auto; }
+#history tr[aria-current=true] td { background: var(--bg); }
 .detail p { margin: 0 0 8px; }
 .detail a { color: var(--accent); }
 summary { cursor: pointer; margin-top: 14px; }
@@ -124,13 +133,26 @@ summary { cursor: pointer; margin-top: 14px; }
   </section>
 
   <section id="results" aria-labelledby="results-title" hidden>
+    <h2 id="results-title">النتائج</h2>
+    <p class="muted" id="scan-info"></p>
     <div class="row">
-      <h2 id="results-title">النتائج</h2>
-      <button id="export" type="button">تصدير التقرير (JSON)</button>
+      <a id="report-open" class="button" target="_blank" rel="noopener">عرض التقرير (HTML)</a>
+      <a id="report-download" class="button">تنزيل التقرير (HTML)</a>
+      <button id="export" type="button">تصدير النتائج (JSON)</button>
     </div>
+    <div class="actions">
+      <label class="row"><span>المقارنة مع</span><select id="base"></select></label>
+      <div id="changes" class="changes" hidden></div>
+    </div>
+    <div id="results-error" class="notice error" role="alert" hidden></div>
     <div id="gaps" class="notice warn" hidden></div>
     <div class="row filters actions">
       <span id="severities" class="row"></span>
+      <select id="change" aria-label="التغيّر منذ الفحص السابق">
+        <option value="">الجديدة والقائمة</option>
+        <option value="new">الجديدة فقط</option>
+        <option value="persisting">القائمة من قبل فقط</option>
+      </select>
       <select id="owasp" aria-label="تصنيف OWASP"></select>
       <input type="search" id="search" placeholder="بحث" aria-label="بحث في النتائج">
       <label class="row"><input type="checkbox" id="show-fp"><span id="fp-label"></span></label>
@@ -140,6 +162,16 @@ summary { cursor: pointer; margin-top: 14px; }
       <tbody id="findings"></tbody>
     </table></div>
     <p class="muted" id="empty" hidden></p>
+  </section>
+
+  <section aria-labelledby="history-title">
+    <h2 id="history-title">الفحوصات السابقة</h2>
+    <div id="history" class="table-wrap" tabindex="0" role="region" aria-labelledby="history-title"><table>
+      <thead><tr><th>الوقت</th><th>الأهداف</th><th>الوحدات</th><th>الحالة</th><th>النتائج</th><th></th></tr></thead>
+      <tbody id="scans"></tbody>
+    </table></div>
+    <p class="muted" id="no-scans" hidden>لا توجد فحوصات مسجّلة بعد.</p>
+    <div id="history-error" class="notice error" role="alert" hidden></div>
   </section>
 </main>
 
@@ -162,6 +194,9 @@ const RUN = { running: "الفحص قيد التشغيل…", done: "اكتمل 
 
 let scope = null, loadedPath = "", running = false, logNext = 0, runId = null;
 let findings = [], severityFilter = null, pollTimer = null;
+let scans = [], view = null, viewRequest = 0;
+const SCAN_STATE = { done: "مكتمل", aborted: "أُوقف", failed: "توقف بخطأ" };
+const when = iso => new Date(iso).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short", numberingSystem: "latn" });
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -269,7 +304,11 @@ async function poll() {
     showRun(run);
     running = run.state === "running";
     refreshOptions();
-    if (!running) return showResults(run);
+    if (!running) {
+      await loadHistory();
+      await openScan(run.id);
+      return;
+    }
   } catch (e) {
     $("run-state").textContent = e instanceof TypeError ? "انقطع الاتصال بالخادم. تأكد أن نافذته ما زالت مفتوحة." : e.message;
   }
@@ -295,27 +334,120 @@ function showRun(run) {
 
 // ---- results -------------------------------------------------------------
 
-async function showResults(run) {
-  const report = await (await api("/api/report")).json();
-  const all = Object.values(report).flat();
+async function openScan(id, base = "auto") {
+  const request = ++viewRequest;
+  let data;
+  try {
+    data = await (await api(`/api/scans/${id}?base=${encodeURIComponent(base)}`)).json();
+  } catch (e) {
+    notice(view ? $("results-error") : $("history-error"), e.message);
+    return;
+  }
+  if (request !== viewRequest) return;  // another scan was opened meanwhile
+  const sameScan = view && view.scan.id === id;
+  view = data;
+  showResults(sameScan);
+}
+
+function showResults(keepFilters) {
+  const { scan, diff } = view;
   // "Tool missing" and "tool failed" notes are gaps in coverage, not findings.
-  const gaps = all.filter(f => f.tags.includes("diagnostic"));
-  findings = all.filter(f => !f.tags.includes("diagnostic"));
-  severityFilter = null;
+  const gaps = view.findings.filter(f => f.tags.includes("diagnostic"));
+  findings = view.findings.filter(f => !f.tags.includes("diagnostic"));
+  notice($("results-error"), "");
+  notice($("history-error"), "");
+  $("scan-info").textContent = `فحص ${when(scan.started_at)}، الأهداف: ${scan.targets.join("، ")}`;
+  $("report-open").href = view.report_url;
+  $("report-download").href = `${view.report_url}&download=1`;
 
   const lines = [
-    ...run.steps.filter(s => s.state === "failed").map(s => `${s.target}: ${s.module.toUpperCase()} فشلت، راجع السجل`),
+    ...scan.failed_steps.map(s => `${s} فشلت`),
     ...gaps.map(f => `${f.target}: ${f.title}${f.description ? `. ${f.description}` : ""}`),
   ];
   $("gaps").hidden = !lines.length;
   $("gaps").replaceChildren("أجزاء لم تُفحص، فغياب النتائج فيها لا يعني أنها سليمة:",
     el("ul", {}, ...lines.map(l => el("li", { textContent: l, dir: "auto" }))));
 
+  $("base").replaceChildren(el("option", { value: "none", textContent: "دون مقارنة" }),
+    ...scans.filter(s => s.id !== scan.id && s.started_at < scan.started_at).map(s =>
+      el("option", { value: s.id, textContent: `${when(s.started_at)} (${s.targets.join("، ")})` })));
+  $("base").value = view.base || "none";
+  showChanges(diff);
+
+  if (!keepFilters) {
+    severityFilter = null;
+    $("search").value = "";
+    $("change").value = "";
+  }
+  if (!diff) $("change").value = "";
+  $("change").hidden = !diff;
+  const owasp = keepFilters ? $("owasp").value : "";
   $("owasp").replaceChildren(el("option", { value: "", textContent: "كل تصنيفات OWASP" }),
     ...[...new Set(findings.map(f => f.owasp_category))].sort().map(c => el("option", { value: c, textContent: c })));
-  $("search").value = "";
+  $("owasp").value = owasp;
   $("results").hidden = false;
   showFindings();
+  showHistory();
+}
+
+function showChanges(diff) {
+  $("changes").hidden = !diff;
+  if (!diff) return;
+  const { counts } = diff;
+  const list = (title, items) => items.length ? el("details", {}, el("summary", { textContent: `${title} (${items.length})` }),
+    el("ul", {}, ...items.map(f => el("li", {}, el("span", { className: `sev sev-${f.severity}`, textContent: SEV_LABEL[f.severity] }),
+      " ", el("bdi", { textContent: f.title }), " ", el("span", { className: "muted ltr", textContent: f.location || "" }))))) : null;
+  $("changes").replaceChildren(...[
+    el("p", { textContent: `جديدة ${counts.new}، ما زالت قائمة ${counts.persisting}، أُصلحت ${counts.fixed}، لم يُعَد فحصها ${counts.not_rechecked}` }),
+    counts.new && diff.first_checked.length ? el("p", { className: "muted" },
+      "أدوات لم تغطِّ هذا النطاق في الفحص السابق، فقد تكون نتائجها الجديدة قديمة في الواقع: ",
+      el("span", { className: "ltr", textContent: diff.first_checked.join(", ") })) : null,
+    list("أُصلحت", diff.fixed),
+    list("لم يُعَد فحصها، لأن الأداة التي وجدتها لم تعمل أو عملت بنطاق أضيق", diff.not_rechecked),
+  ].filter(Boolean));
+}
+
+async function loadHistory() {
+  try {
+    scans = (await (await api("/api/scans")).json()).scans;
+    notice($("history-error"), "");
+  } catch (e) {
+    notice($("history-error"), e.message);
+  }
+  showHistory();
+}
+
+function showHistory() {
+  $("no-scans").hidden = scans.length > 0;
+  $("history").hidden = !scans.length;
+  $("scans").replaceChildren(...scans.map(s => {
+    const counts = SEVERITIES.filter(([key]) => s.counts[key]).map(([key, label]) =>
+      el("span", { className: `sev sev-${key}`, textContent: `${label} ${s.counts[key]}` }));
+    const row = el("tr", {},
+      el("td", { textContent: when(s.started_at) }),
+      el("td", {}, el("span", { className: "ltr", textContent: s.targets.join(", ") })),
+      el("td", { textContent: s.modules.join("، ").toUpperCase() }),
+      el("td", { textContent: SCAN_STATE[s.state] || s.state }),
+      el("td", {}, counts.length ? el("span", { className: "row" }, ...counts) : "لا نتائج"),
+      el("td", {}, el("button", { type: "button", textContent: "عرض", onclick: async () => {
+        await openScan(s.id);
+        $("results").scrollIntoView({ behavior: "smooth" });
+      } })));
+    row.setAttribute("aria-current", String(Boolean(view) && view.scan.id === s.id));
+    return row;
+  }));
+}
+
+async function setMark(f, reason) {
+  try {
+    if (reason === null) await api(`/api/false-positives/${f.fingerprint}`, { method: "DELETE" });
+    else await api(`/api/scans/${view.scan.id}/false-positives`, {
+      method: "POST", body: JSON.stringify({ fingerprint: f.fingerprint, reason }) });
+    await openScan(view.scan.id, view.base || "none");
+  } catch (e) {
+    notice($("results-error"), e.message);
+    $("results-error").scrollIntoView({ block: "center" });
+  }
 }
 
 function showFindings() {
@@ -335,9 +467,10 @@ function showFindings() {
     return button;
   }));
 
-  const query = $("search").value.trim().toLowerCase(), owasp = $("owasp").value;
+  const query = $("search").value.trim().toLowerCase(), owasp = $("owasp").value, change = $("change").value;
   const rows = visible.filter(f => (!severityFilter || f.severity === severityFilter)
     && (!owasp || f.owasp_category === owasp)
+    && (!change || f.change === change)
     && (!query || [f.title, f.location, f.description, f.target, ...f.tags].join(" ").toLowerCase().includes(query)));
   const rank = f => SEVERITIES.findIndex(s => s[0] === f.severity);
   rows.sort((a, b) => isFP(a) - isFP(b) || rank(a) - rank(b));
@@ -352,7 +485,8 @@ function findingRow(f) {
   button.setAttribute("aria-expanded", "false");
   const row = el("tr", {},
     el("td", { className: `sev sev-${f.severity}`, textContent: SEV_LABEL[f.severity] }),
-    el("td", {}, button, f.status === "false_positive" ? el("div", { className: "muted", textContent: "إيجابية كاذبة" }) : null),
+    el("td", {}, button, f.status === "false_positive" ? el("div", { className: "muted", textContent: "إيجابية كاذبة" }) : null,
+      f.change === "new" ? el("span", { className: "badge", textContent: "جديدة" }) : null),
     el("td", {}, el("span", { className: "ltr", textContent: f.owasp_category === "UNMAPPED" ? "غير مصنّفة" : f.owasp_category })),
     el("td", {}, el("span", { className: "ltr", textContent: f.location || "" })),
     el("td", {}, el("span", { className: "ltr", textContent: f.target })),
@@ -367,23 +501,45 @@ function findingRow(f) {
 }
 
 function detailRow(f) {
-  const cell = el("td", { colSpan: 6, className: "detail" });
+  const cell = el("div", { className: "detail" });
   if (f.description) cell.append(el("p", { textContent: f.description, dir: "auto" }));
-  if (f.remediation) cell.append(el("p", {}, el("strong", { textContent: "المعالجة: " }), el("bdi", { textContent: f.remediation })));
+  const kb = view.kb[f.kb];
+  if (kb) {
+    cell.append(el("p", {}, el("strong", { textContent: `${kb.title}: ` }), kb.explanation),
+      el("p", {}, el("strong", { textContent: "الإصلاح: " }), kb.fix));
+    if (kb.example) cell.append(el("pre", { textContent: kb.example }));
+  }
+  if (f.remediation) cell.append(el("p", {}, el("strong", { textContent: "توصية الأداة: " }), el("bdi", { textContent: f.remediation })));
   if (f.cvss_score != null) cell.append(el("p", { textContent: `CVSS (تقريبي): ${f.cvss_score}` }));
   for (const ref of f.references) {
     const safe = /^https?:\/\//i.test(ref);
     cell.append(el("p", { className: "ltr" }, safe
       ? el("a", { href: ref, textContent: ref, target: "_blank", rel: "noopener noreferrer" }) : ref));
   }
-  if (Object.keys(f.evidence).length) cell.append(el("pre", { textContent: JSON.stringify(f.evidence, null, 2) }));
-  return el("tr", {}, cell);
+  const { code_hash, suppressed_by, suppressed_reason, ...evidence } = f.evidence;
+  if (suppressed_reason) cell.append(el("p", {}, el("strong", { textContent: "سبب الكبت: " }), el("bdi", { textContent: suppressed_reason })));
+  if (Object.keys(evidence).length) cell.append(el("pre", { textContent: JSON.stringify(evidence, null, 2) }));
+  cell.append(markControls(f));
+  return el("tr", {}, el("td", { colSpan: 6 }, cell));
+}
+
+function markControls(f) {
+  if (f.user_mark) {
+    return el("p", {}, el("button", { type: "button", textContent: "إلغاء وسم الإيجابية الكاذبة", onclick: () => setMark(f, null) }));
+  }
+  if (f.status === "false_positive") return "";
+  const reason = el("input", { type: "text", placeholder: "السبب (اختياري)", maxLength: 500, dir: "auto" });
+  reason.setAttribute("aria-label", "سبب وسمها كإيجابية كاذبة");
+  return el("div", {},
+    el("div", { className: "row" }, reason,
+      el("button", { type: "button", textContent: "وسم كإيجابية كاذبة", onclick: () => setMark(f, reason.value) })),
+    el("p", { className: "muted", textContent: "تبقى مكبوتة في الفحوصات اللاحقة، وتعود للظهور إن زادت خطورتها أو ظهرت في مواضع جديدة." }));
 }
 
 async function exportReport() {
-  const url = URL.createObjectURL(await (await api("/api/report")).blob());
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  el("a", { href: url, download: `nexus-report-${stamp}.json` }).click();
+  const { id } = view.scan;
+  const url = URL.createObjectURL(await (await api(`/api/scans/${id}/json`)).blob());
+  el("a", { href: url, download: `nexus-report-${id}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
@@ -397,7 +553,8 @@ $("scope-path").onkeydown = e => { if (e.key === "Enter") loadScope(); };
 $("options").addEventListener("change", refreshOptions);
 $("start").onclick = startRun;
 $("export").onclick = () => exportReport().catch(e => alert(e.message));
-$("owasp").onchange = $("search").oninput = $("show-fp").onchange = showFindings;
+$("base").onchange = () => openScan(view.scan.id, $("base").value);
+$("owasp").onchange = $("change").onchange = $("search").oninput = $("show-fp").onchange = showFindings;
 
 (async () => {
   try {
@@ -407,6 +564,7 @@ $("owasp").onchange = $("search").oninput = $("show-fp").onchange = showFindings
   } catch (e) {
     notice($("scope-notice"), e.message, "error");
   }
+  await loadHistory();
   poll();
 })();
 </script>

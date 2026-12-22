@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import abc
 import logging
-from typing import List
+from typing import Dict, List
 
 from core.finding import Finding
 from core.scope import Scope, Target, TargetType
@@ -38,6 +38,15 @@ class Module(abc.ABC):
 
     def supports(self, target: Target) -> bool:
         return target.type in self.supported_types
+
+    def coverage(self, target: Target) -> Dict[str, List[str]]:
+        """
+        The tools a successful run uses, each with what bounds its reach (rule
+        packs, URLs, scan mode). Scan history uses it to tell "fixed" from "not
+        checked this time". A diagnostic finding tagged ``tool:<name>`` takes
+        that tool back out; one without such a tag takes out the whole module.
+        """
+        return {self.name: []}
 
     @abc.abstractmethod
     def run(self, target: Target, scope: Scope) -> List[Finding]:

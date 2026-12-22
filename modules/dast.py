@@ -37,6 +37,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import urlsplit
 
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 from core.module_base import Module
@@ -76,6 +77,13 @@ def _as_list(value) -> List[str]:
     if isinstance(value, (list, tuple)):
         return [str(v) for v in value if v is not None and str(v).strip()]
     return [str(value)]
+
+
+def _affected(instance: Dict[str, Any]) -> str:
+    """``METHOD /path param``: an instance without its volatile values."""
+    path = urlsplit(str(instance.get("uri", ""))).path or "/"
+    return " ".join(p for p in (str(instance.get("method") or ""), path,
+                                str(instance.get("param") or "")) if p)
 
 
 def _in_scope(scope: Scope, target: Target, url: str) -> bool:
@@ -135,6 +143,8 @@ def parse_zap_json(
                         {k: i.get(k) for k in ("uri", "method", "param", "attack", "evidence") if i.get(k)}
                         for i in in_scope[:_MAX_INSTANCES]
                     ],
+                    # All of them, so a false-positive mark cannot hide a new URL.
+                    "affected": sorted({_affected(i) for i in in_scope}),
                 },
                 location=location,
                 remediation=_strip_html(str(alert.get("solution", ""))) or None,
@@ -228,6 +238,15 @@ class DastModule(Module):
     name = "dast"
     supported_types = (TargetType.WEB,)
 
+    def coverage(self, target: Target) -> Dict[str, List[str]]:
+        # The active scan includes the passive one.
+        zap = ["passive"] + (["active"] if self.active_scan_allowed(target) else [])
+        nuclei = [f"{key}:{value}" for key in ("nuclei_templates", "nuclei_tags", "nuclei_severity")
+                  for value in _as_list(self.options.get(key)) or ["all"]]
+        reach = {"zap": [*zap, *target.urls], "nuclei": [*nuclei, *target.urls]}
+        tools = [t.lower() for t in self.options.get("tools", ["zap", "nuclei"])]
+        return {t: reach[t] for t in tools if t in reach}
+
     def run(self, target: Target, scope: Scope) -> List[Finding]:
         if not target.urls:
             return [self._info(
@@ -263,9 +282,9 @@ class DastModule(Module):
         try:
             data = self._run_zap(base_url, active)
         except FileNotFoundError as exc:
-            return [self._info(target, "DAST dependency missing: OWASP ZAP", str(exc), base_url)]
+            return [self._info(target, "DAST dependency missing: OWASP ZAP", str(exc), base_url, tool="zap")]
         except Exception as exc:  # noqa: BLE001
-            return [self._info(target, "ZAP run failed", str(exc), base_url)]
+            return [self._info(target, "ZAP run failed", str(exc), base_url, tool="zap")]
         findings = parse_zap_json(data, target, scope, self.name)
         for f in findings:
             f.evidence["scan_mode"] = "active" if active else "passive"
@@ -314,12 +333,12 @@ class DastModule(Module):
                 target, "DAST dependency missing: nuclei",
                 "The nuclei binary is not installed. See "
                 "https://github.com/projectdiscovery/nuclei#install-nuclei",
-                base_url,
+                base_url, tool="nuclei",
             )]
         try:
             lines = self._run_nuclei(base_url)
         except Exception as exc:  # noqa: BLE001
-            return [self._info(target, "nuclei run failed", str(exc), base_url)]
+            return [self._info(target, "nuclei run failed", str(exc), base_url, tool="nuclei")]
         return parse_nuclei_jsonl(lines, target, scope, self.name)
 
     def _nuclei_command(self, base_url: str) -> List[str]:
@@ -350,7 +369,7 @@ class DastModule(Module):
     # ---- helpers ------------------------------------------------------
 
     def _info(self, target: Target, title: str, description: str,
-              location: Optional[str] = None) -> Finding:
+              location: Optional[str] = None, tool: Optional[str] = None) -> Finding:
         return Finding(
             title=title,
             severity=Severity.INFO,
@@ -359,6 +378,6 @@ class DastModule(Module):
             source_module=self.name,
             description=description,
             location=location,
-            tags=["dast", "diagnostic"],
+            tags=["dast", "diagnostic"] + ([f"tool:{tool}"] if tool else []),
         )
 

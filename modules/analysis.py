@@ -8,13 +8,14 @@ takes the aggregated list for a target and:
    (merging their evidence, tags and references, keeping the highest severity).
 2. **Suppresses known false positives** — results in vendored / generated /
    test paths, and any rule ids the user explicitly suppresses — by marking them
-   ``FALSE_POSITIVE`` (kept for auditability, not silently dropped).
+   ``FALSE_POSITIVE`` (kept for auditability, not silently dropped). Findings
+   the user marked as false positive in an earlier scan are treated the same
+   way (see :mod:`core.suppressions`).
 3. **Classifies** — assigns a rough CVSS base score from severity when a module
    did not provide one, and leaves OWASP categories as set by the module.
 
 It is deliberately conservative: it never *raises* severity and never deletes a
-finding, so no real issue is hidden. The Knowledge Base in a later phase will
-feed learned suppressions back into this layer.
+finding, so no real issue is hidden.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import logging
 from typing import Dict, List, Sequence, Tuple
 
 from core.finding import Finding, FindingStatus, Severity
+from core.suppressions import SuppressionStore
 
 log = logging.getLogger("nexus.analysis")
 
@@ -47,7 +49,9 @@ class AnalysisLayer:
         self,
         suppress_paths: Sequence[str] | None = None,
         suppress_rules: Sequence[str] | None = None,
+        suppressions: SuppressionStore | None = None,
     ) -> None:
+        self.suppressions = suppressions
         self.suppress_paths = tuple(suppress_paths) if suppress_paths is not None else _DEFAULT_SUPPRESS_PATHS
         self.suppress_rules = set(suppress_rules or ())
 
@@ -56,6 +60,8 @@ class AnalysisLayer:
     def analyze(self, findings: Sequence[Finding]) -> List[Finding]:
         deduped = self._dedupe(findings)
         processed = [self._classify(self._suppress(f)) for f in deduped]
+        if self.suppressions is not None:
+            self.suppressions.apply(processed)
         # Highest severity first; suppressed ones sink to the bottom.
         processed.sort(
             key=lambda f: (
@@ -94,7 +100,9 @@ class AnalysisLayer:
             f.status = FindingStatus.FALSE_POSITIVE
             f.evidence["suppressed_reason"] = "rule in suppress list"
             return f
-        loc = (f.location or "").replace("\\", "/")
+        # SAST gives the path inside the project; the folders above it (say
+        # C:/build/shop) tell nothing about the code.
+        loc = str(f.evidence.get("path") or f.location or "").replace("\\", "/")
         if loc.lower().startswith(("http://", "https://")):
             # DAST findings are URLs, not source paths: a route like /build/ or
             # /test/ on a live app is first-party and must not be suppressed.

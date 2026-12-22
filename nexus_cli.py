@@ -17,6 +17,9 @@ Examples
     # Run over one named target only.
     python nexus_cli.py --scope scope/scope.yaml --target xpark-staging
 
+    # A formatted HTML report, compared with the previous scan of the same targets.
+    python nexus_cli.py --scope scope/scope.yaml --html out/report.html
+
     # Static only (no traffic to the running app): skip recon + DAST.
     python nexus_cli.py --scope scope/scope.yaml --skip-module recon --skip-module dast
 
@@ -25,6 +28,9 @@ Examples
 
 Nothing is scanned unless the scope file has `authorized: true` and the target
 is explicitly listed. Point this only at assets you own and are permitted to test.
+
+Every scan is added to the scan history; see ``nexus_history.py`` to list and
+compare scans and to mark false positives.
 """
 
 from __future__ import annotations
@@ -33,14 +39,17 @@ import argparse
 import logging
 import sys
 
+from core.history import ScanHistory, ScanRecord, utc_now
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
+from core.suppressions import SuppressionStore
 from modules.analysis import AnalysisLayer
 from modules.dast import DastModule
 from modules.recon import ReconModule
 from modules.sast import SastModule
 from modules.sca import ScaModule
-from reporting import reporter
+from reporting import html_report, reporter
+from reporting.scan_view import AUTO, NONE, load_view
 
 
 def build_modules(args: argparse.Namespace):
@@ -78,7 +87,8 @@ def build_modules(args: argparse.Namespace):
 def build_analysis(args: argparse.Namespace):
     if args.no_analysis:
         return None
-    return AnalysisLayer(suppress_rules=args.suppress_rule or None)
+    return AnalysisLayer(suppress_rules=args.suppress_rule or None,
+                         suppressions=SuppressionStore(args.data_dir))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true",
                         help="List authorized targets from the scope and exit.")
     parser.add_argument("--report", help="Write the JSON findings report to this path.")
+    parser.add_argument("--html", help="Write the HTML report to this path.")
+    parser.add_argument("--no-history", action="store_true",
+                        help="Do not record this scan in the history or compare it.")
+    parser.add_argument("--data-dir",
+                        help="Folder of the scan history and false-positive marks. Default: "
+                             "$NEXUS_DATA_DIR or ~/.nexus-cyber-ai.")
     parser.add_argument("--timeout", type=float, help="HTTP timeout for recon (seconds).")
     parser.add_argument("--ports", help="Override nmap port list for network targets.")
     parser.add_argument("--semgrep-config", action="append",
@@ -145,7 +161,11 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 3
 
-    orchestrator = Orchestrator(scope, build_modules(args), analysis=build_analysis(args))
+    modules = build_modules(args)
+    orchestrator = Orchestrator(scope, modules, analysis=build_analysis(args))
+    record = ScanRecord(
+        engagement=scope.engagement, targets=args.targets or list(scope.targets),
+        modules=[m.name for m in modules], active=args.dast_active)
     try:
         results = orchestrator.run(args.targets)
     except ScopeError as exc:
@@ -156,6 +176,22 @@ def main(argv=None) -> int:
     if args.report:
         path = reporter.write_json(results, args.report)
         print(f"\nJSON report written to {path}")
+
+    record.finished_at = utc_now()
+    record.results = results
+    record.coverage, record.failed_steps = orchestrator.coverage, orchestrator.failed
+    history = ScanHistory(args.data_dir)
+    if not args.no_history:
+        try:
+            history.save(record)
+            print(f"\nScan recorded as {record.id}")
+        except OSError as exc:
+            print(f"Could not record the scan: {exc}", file=sys.stderr)
+    if args.html:
+        view = load_view(history, SuppressionStore(args.data_dir), record,
+                         NONE if args.no_history else AUTO)
+        path = reporter.write_text(html_report.render(view), args.html)
+        print(f"HTML report written to {path}")
     return 0
 
 

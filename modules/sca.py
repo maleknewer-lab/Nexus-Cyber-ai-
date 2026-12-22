@@ -265,6 +265,9 @@ class ScaModule(Module):
     name = "sca"
     supported_types = (TargetType.WEB, TargetType.MOBILE)
 
+    def coverage(self, target: Target) -> Dict[str, List[str]]:
+        return {t.lower(): [] for t in self.options.get("tools", ["npm-audit", "osv-scanner"])}
+
     def run(self, target: Target, scope: Scope) -> List[Finding]:
         if not target.code_path:
             return [self._info(target, "SCA skipped: no code_path",
@@ -281,14 +284,15 @@ class ScaModule(Module):
         if "npm-audit" in tools:
             if shutil.which("npm") is None:
                 findings.append(self._info(target, "SCA dependency missing: npm",
-                                           "Install Node.js/npm to run npm audit."))
+                                           "Install Node.js/npm to run npm audit.", tool="npm-audit"))
             else:
                 for manifest in find_manifests(root):
                     rel = str(manifest.relative_to(root)) if manifest != root else manifest.name
                     try:
                         data = self._run_npm_audit(manifest.parent)
                     except Exception as exc:  # noqa: BLE001
-                        findings.append(self._info(target, "npm audit failed", str(exc), rel))
+                        findings.append(self._info(target, "npm audit failed", str(exc), rel,
+                                                   tool="npm-audit"))
                         continue
                     ran_any = True
                     findings.extend(parse_npm_audit_json(data, target, rel, self.name))
@@ -297,14 +301,16 @@ class ScaModule(Module):
             if shutil.which("osv-scanner") is None:
                 findings.append(self._info(
                     target, "SCA dependency missing: osv-scanner",
-                    "Install osv-scanner: https://google.github.io/osv-scanner/installation/"))
+                    "Install osv-scanner: https://google.github.io/osv-scanner/installation/",
+                    tool="osv-scanner"))
             else:
                 try:
                     data = self._run_osv(root)
                     ran_any = True
                     findings.extend(parse_osv_json(data, target, root, self.name))
                 except Exception as exc:  # noqa: BLE001
-                    findings.append(self._info(target, "osv-scanner failed", str(exc), str(root)))
+                    findings.append(self._info(target, "osv-scanner failed", str(exc), str(root),
+                                               tool="osv-scanner"))
 
         vulns = [f for f in findings if "diagnostic" not in f.tags]
         diagnostics = [f for f in findings if "diagnostic" in f.tags]
@@ -358,7 +364,7 @@ class ScaModule(Module):
         return json.loads(proc.stdout)
 
     def _info(self, target: Target, title: str, description: str,
-              location: Optional[str] = None) -> Finding:
+              location: Optional[str] = None, tool: Optional[str] = None) -> Finding:
         return Finding(
             title=title,
             severity=Severity.INFO,
@@ -367,5 +373,5 @@ class ScaModule(Module):
             source_module=self.name,
             description=description,
             location=location,
-            tags=["sca", "diagnostic"],
+            tags=["sca", "diagnostic"] + ([f"tool:{tool}"] if tool else []),
         )

@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import logging
 import threading
-import uuid
-from datetime import datetime, timezone
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
+from typing import List, Optional, Sequence
 
-from core.finding import Finding
+from core.history import ScanHistory, ScanRecord, utc_now
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from nexus_cli import build_analysis, build_modules, build_parser
@@ -30,22 +29,15 @@ class RunBusyError(Exception):
 
 
 class Run:
-    def __init__(self, scope_path: str, targets: List[str], modules: List[str], active: bool) -> None:
-        self.id = uuid.uuid4().hex
+    def __init__(self, scope_path: str, record: ScanRecord) -> None:
         self.scope_path = scope_path
-        self.targets = targets
-        self.modules = modules
-        self.active = active
+        self.record = record  # complete once ``state`` is no longer "running"
         self.state = "running"  # running | done | aborted | failed
-        self.error: Optional[str] = None
-        self.started_at = datetime.now(timezone.utc).isoformat()
-        self.finished_at: Optional[str] = None
         self.steps = [
             {"target": t, "module": m, "state": "pending", "count": 0}
-            for t in targets for m in modules
+            for t in record.targets for m in record.modules
         ]
         self.log: List[str] = []
-        self.results: Dict[str, List[Finding]] = {}
 
     def on_progress(self, target: str, module: str, state: str, count: int) -> None:
         for step in self.steps:
@@ -53,12 +45,12 @@ class Run:
                 step.update(state=state, count=count)
 
     def snapshot(self, since: int = 0) -> dict:
-        lines = self.log[since:]
+        lines, rec = self.log[since:], self.record
         return {
-            "id": self.id, "scope": self.scope_path, "targets": self.targets,
-            "modules": self.modules, "active": self.active, "state": self.state,
-            "error": self.error, "started_at": self.started_at,
-            "finished_at": self.finished_at, "steps": self.steps,
+            "id": rec.id, "scope": self.scope_path, "targets": rec.targets,
+            "modules": rec.modules, "active": rec.active, "state": self.state,
+            "error": rec.error, "started_at": rec.started_at,
+            "finished_at": rec.finished_at, "steps": self.steps,
             "log": lines, "log_next": since + len(lines),
         }
 
@@ -81,6 +73,7 @@ class RunManager:
     """Holds the current (or last) run. Only one scan runs at a time."""
 
     def __init__(self) -> None:
+        self.history = ScanHistory()
         self._lock = threading.Lock()
         self.current: Optional[Run] = None
         self._thread: Optional[threading.Thread] = None
@@ -106,7 +99,9 @@ class RunManager:
         with self._lock:
             if self.current is not None and self.current.state == "running":
                 raise RunBusyError("A scan is already running.")
-            run = self.current = Run(scope_path, targets, modules, active)
+            run = self.current = Run(scope_path, ScanRecord(
+                engagement=scope.engagement, targets=targets, modules=modules,
+                state="running", active=active))
         orchestrator = Orchestrator(
             scope, build_modules(args), analysis=build_analysis(args),
             on_progress=run.on_progress,
@@ -120,8 +115,17 @@ class RunManager:
         if self._thread is not None:
             self._thread.join(timeout)
 
-    @staticmethod
-    def _work(run: Run, orchestrator: Orchestrator) -> None:
+    def load(self, scan_id: str) -> ScanRecord:
+        """A finished scan, also when it could not be written to disk."""
+        run = self.current
+        if run is not None and run.record.id == scan_id:
+            if run.state == "running":
+                raise KeyError(scan_id)
+            return run.record
+        return self.history.load(scan_id)
+
+    def _work(self, run: Run, orchestrator: Orchestrator) -> None:
+        record = run.record
         logger = logging.getLogger("nexus")
         handler, old_level = _RunLogHandler(run), logger.level
         logger.addHandler(handler)
@@ -129,18 +133,24 @@ class RunManager:
         state = "failed"
         try:
             # Target by target, so an abort keeps what earlier targets found.
-            for name in run.targets:
-                run.results[name] = orchestrator.run_target(name)
+            for name in record.targets:
+                record.results[name] = orchestrator.run_target(name)
             state = "done"
         except ScopeError as exc:
             state = "aborted"
-            run.error = str(exc)
+            record.error = str(exc)
             log.error("Scope violation (aborted): %s", exc)
         except Exception as exc:  # noqa: BLE001 - must reach the UI, not vanish in a thread
-            run.error = str(exc) or type(exc).__name__
+            record.error = str(exc) or type(exc).__name__
             log.exception("Scan failed: %s", exc)
         finally:
+            record.finished_at = utc_now()
+            record.state = state
+            record.coverage, record.failed_steps = orchestrator.coverage, orchestrator.failed
+            try:
+                self.history.save(record)
+            except Exception as exc:  # noqa: BLE001 - the results are still shown
+                log.error("Could not record the scan in the history: %s", exc)
             logger.removeHandler(handler)
             logger.setLevel(old_level)
-            run.finished_at = datetime.now(timezone.utc).isoformat()
             run.state = state  # last: the UI fetches results once this changes

@@ -51,6 +51,9 @@ details.finding > summary .where { display: block; padding-inline-start: 18px; }
 pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 4px 0 10px; font: 12.5px/1.55 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan { border-inline-start: 3px solid var(--accent); padding-inline-start: 14px; margin: 8px 0 12px; }
 .plan ol { margin: 0 0 8px; padding-inline-start: 22px; }
+.poc { border-inline-start: 3px solid var(--high); padding-inline-start: 14px; margin: 8px 0 12px; }
+.badge-poc { color: var(--high); }
+.poc-warn { color: var(--high); font-weight: 600; }
 ul.plain { margin: 0; padding-inline-start: 20px; }
 ul.plain li { margin-bottom: 4px; overflow-wrap: anywhere; }
 .fixed { color: var(--ok); }

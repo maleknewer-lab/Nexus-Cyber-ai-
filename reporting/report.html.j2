@@ -28,6 +28,26 @@
     <p class="muted">{{ row.label }}</p>
     <pre>{{ row.text }}</pre>
     {% endfor %}
+    {% set poc = f.evidence.get("poc") %}
+    {% if poc %}
+    <div class="poc">
+      <p><strong>كود إثبات الاستغلال (PoC)</strong>
+        {% if poc.runnable %}<span class="badge badge-poc">قابل للتشغيل</span>{% endif %}
+        <span class="where muted">({{ poc.vuln_type }})</span></p>
+      <p class="poc-warn" dir="auto">{{ poc.warning }}</p>
+      {% if poc.summary %}<p dir="auto">{{ poc.summary }}</p>{% endif %}
+      <pre class="ltr">{{ poc.content }}</pre>
+      {% if poc.expected %}<p><strong>متوقع:</strong> <bdi>{{ poc.expected }}</bdi></p>{% endif %}
+      {% set run = poc.run %}
+      {% if run and run.status == "ran" %}
+      <p class="muted">شُغّل على نسخة محلية — <span class="ltr">{{ run.ran_against }}</span> → HTTP {{ run.status_code }}</p>
+      {% if run.location %}<p class="muted">Location: <span class="ltr">{{ run.location }}</span></p>{% endif %}
+      {% if run.response_snippet %}<pre class="ltr">{{ run.response_snippet }}</pre>{% endif %}
+      {% elif run and run.status in ("refused", "error") %}
+      <p class="muted">لم يُشغَّل: <bdi>{{ run.detail }}</bdi></p>
+      {% endif %}
+    </div>
+    {% endif %}
     {% set plan = f.evidence.get("test_plan") %}
     {% if plan %}
     <div class="plan">

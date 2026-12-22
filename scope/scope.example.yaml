@@ -41,6 +41,9 @@ targets:
       - "http://localhost:3000"
     # Local source checkout for static analysis (SAST / semgrep). Owned code only.
     code_path: "/path/to/xpark"
+    # Intrusive DAST (ZAP active scan = attack payloads) needs BOTH this opt-in
+    # AND the --dast-active CLI flag. Leave false for anything shared/production.
+    allow_active_scan: false
     notes: "Run the app under Docker locally before scanning. No production hosts."
 
   # ---- WEB application (second owned app) ----------------------------------

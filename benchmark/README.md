@@ -17,7 +17,7 @@ getting better.
 | `scope.benchmark.yaml` | Scope entry for the local target (`authorized: true`). |
 | `ground_truth.yaml` | Known OWASP categories in Juice Shop + which module type can detect each. |
 | `rules/nodejs-basic.yml` | Small **offline** Node.js semgrep ruleset (for environments without `semgrep.dev`). |
-| `run_benchmark.py` | Runs the framework and scores it against the ground truth. |
+| `run_benchmark.py` | Runs the framework (`--modules recon,sast,sca,dast`) and scores it against the ground truth. |
 | `scoring.py` | Pure scoring logic (unit-tested). |
 
 ## How scoring works
@@ -30,8 +30,15 @@ did the framework surface at least one non-suppressed finding?
 - **Suppressed (FP)** = findings the analysis layer marked `false_positive`.
 - **Unexpected open** = open findings outside the expected set (review these).
 
-SAST-only runs are scored only against SAST-detectable categories, so the number
-is fair before the DAST phase exists.
+Partial runs are scored only against the categories their active modules can
+detect (`detectable_by` in `ground_truth.yaml`), so a static-only run in an
+offline environment still gives a fair number. The report also shows **which
+module** surfaced each detected category and open findings per module, so each
+phase's contribution is visible.
+
+Module types: `recon`, `sast` (semgrep), `sca` (npm audit / osv-scanner), `dast`
+(OWASP ZAP + nuclei). Since Phase 3, **A06 is scored against `sca`/`dast`, not
+`sast`** — so a SAST-only run now has 4 detectable categories instead of 5.
 
 ## Running it
 
@@ -48,13 +55,34 @@ python benchmark/run_benchmark.py --sast-only \
     --report benchmark/report.json
 ```
 
-### Full run (recon + SAST — needs the running container)
+### Static (SAST + SCA — no container needed)
+
+SCA needs `npm` (and/or `osv-scanner`) plus access to the npm registry /
+api.osv.dev. Juice Shop ships without a lockfile; the SCA module generates one in
+a temp directory (`--ignore-scripts`), never in `target-src/`.
+
+```bash
+python benchmark/run_benchmark.py --modules sast,sca \
+    --sast-config benchmark/rules/nodejs-basic.yml --report benchmark/report.json
+```
+
+### Full run (recon + SAST + SCA + DAST — needs the running container)
+
+DAST needs **nuclei** on `PATH` and **OWASP ZAP**: either its packaged scan
+scripts on `PATH`, or Docker (ZAP then runs from `ghcr.io/zaproxy/zaproxy:stable`
+with `--network host`, which reaches `127.0.0.1:3000` on Linux; on Docker
+Desktop for Mac/Windows enable host networking in settings, or install ZAP locally).
 
 ```bash
 docker compose -f benchmark/docker-compose.yml up -d     # target at 127.0.0.1:3000
-python benchmark/run_benchmark.py --report benchmark/report.json
+python benchmark/run_benchmark.py --dast-active --report benchmark/report.json
 docker compose -f benchmark/docker-compose.yml down
 ```
+
+`--dast-active` runs ZAP's **active** scan (attack payloads). It only takes
+effect because `scope.benchmark.yaml` sets `allow_active_scan: true` for this
+local training target; without the flag, ZAP runs the passive baseline. ZAP
+active scans of Juice Shop take a while (tens of minutes).
 
 ## First baseline (Phase 2, SAST-only)
 
@@ -80,5 +108,26 @@ are expected gaps that later phases close:
   templates / `trivy` / `npm audit` integration).
 - **A10 SSRF** and the DAST-only categories (A01, A04, A05, A07) need the
   **DAST phase** (ZAP + nuclei) against the running container.
+
+## Phase 3 baseline (static: SAST + SCA)
+
+Measured in the cloud container (no Docker, so no DAST) against the Juice Shop
+`v17.1.1` source, whole checkout, offline semgrep ruleset, npm audit only
+(osv-scanner not installed):
+
+```
+Active modules      : sast, sca
+Detection rate      : 80%  (4/5 detectable by sast+sca)
+Open findings       : 270  (sast 28, sca 242)
+Suppressed (FP)     : 0
+
+Detected : A02 [sast], A03 [sast], A06 [sca], A08 [sast]
+Missed   : A10 SSRF  (needs DAST, or registry semgrep rules)
+```
+
+SCA found 241 advisories across 70 npm packages in `package.json` and
+`frontend/package.json` (47 critical, 102 high). The DAST-only categories (A01,
+A04, A05 beyond recon, A07, A10) still need the **full run** on a machine with
+Docker; that is the next number to record here.
 
 This file is the yardstick — update the baseline block as each phase lands.

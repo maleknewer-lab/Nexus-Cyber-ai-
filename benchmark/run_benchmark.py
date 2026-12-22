@@ -10,12 +10,16 @@ every phase.
 Modes
 -----
     # SAST only — needs just the cloned source (benchmark/fetch_target_source.sh),
-    # no running container. Produces the first numbers before DAST exists.
+    # no running container.
     python benchmark/run_benchmark.py --sast-only
 
-    # Full (recon + SAST) — requires the Juice Shop container to be up:
+    # Static: SAST + dependency scan (SCA needs npm and/or osv-scanner and
+    # access to their advisory databases), still no running container.
+    python benchmark/run_benchmark.py --modules sast,sca
+
+    # Full (recon + SAST + SCA + DAST) — requires the Juice Shop container:
     #   docker compose -f benchmark/docker-compose.yml up -d
-    python benchmark/run_benchmark.py
+    python benchmark/run_benchmark.py --dast-active
 
 A JSON report can be written with --report.
 """
@@ -36,12 +40,31 @@ sys.path.insert(0, str(REPO_ROOT))
 from core.orchestrator import Orchestrator          # noqa: E402
 from core.scope import Scope                         # noqa: E402
 from modules.analysis import AnalysisLayer           # noqa: E402
+from modules.dast import DastModule                  # noqa: E402
 from modules.recon import ReconModule                # noqa: E402
 from modules.sast import SastModule                  # noqa: E402
+from modules.sca import ScaModule                    # noqa: E402
 
 from benchmark import scoring                        # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+
+ALL_MODULES = ("recon", "sast", "sca", "dast")
+
+
+def build_modules(names, sast_config=None, dast_active=False):
+    """Instantiate the named modules in pipeline order."""
+    factories = {
+        "recon": lambda: ReconModule(),
+        "sast": lambda: SastModule({"configs": sast_config} if sast_config else {}),
+        "sca": lambda: ScaModule(),
+        "dast": lambda: DastModule({"active": dast_active}),
+    }
+    unknown = set(names) - set(factories)
+    if unknown:
+        raise SystemExit(f"Unknown module(s): {sorted(unknown)}; choose from {list(ALL_MODULES)}")
+    ordered = [n for n in ALL_MODULES if n in names]
+    return [factories[n]() for n in ordered], ordered
 
 
 def main(argv=None) -> int:
@@ -49,8 +72,13 @@ def main(argv=None) -> int:
     parser.add_argument("--scope", default=str(HERE / "scope.benchmark.yaml"))
     parser.add_argument("--ground-truth", default=str(HERE / "ground_truth.yaml"))
     parser.add_argument("--target", default="juice-shop")
+    parser.add_argument("--modules", default=",".join(ALL_MODULES),
+                        help="Comma-separated modules to run (default: all = "
+                             "recon,sast,sca,dast). recon and dast need the running container.")
     parser.add_argument("--sast-only", action="store_true",
-                        help="Run only SAST (no running container required).")
+                        help="Shortcut for --modules sast (no running container required).")
+    parser.add_argument("--dast-active", action="store_true",
+                        help="Let DAST run ZAP's active scan (the benchmark scope opts in).")
     parser.add_argument("--sast-config", action="append",
                         help="Override semgrep config(s), e.g. a local ruleset. "
                              "Default: the module's registry packs (needs semgrep.dev). "
@@ -61,13 +89,8 @@ def main(argv=None) -> int:
     scope = Scope.from_file(args.scope)
     ground_truth = yaml.safe_load(Path(args.ground_truth).read_text(encoding="utf-8"))
 
-    sast_opts = {"configs": args.sast_config} if args.sast_config else {}
-    if args.sast_only:
-        modules = [SastModule(sast_opts)]
-        active = ["sast"]
-    else:
-        modules = [ReconModule(), SastModule(sast_opts)]
-        active = ["recon", "sast"]
+    names = ["sast"] if args.sast_only else [m.strip() for m in args.modules.split(",") if m.strip()]
+    modules, active = build_modules(names, args.sast_config, args.dast_active)
 
     orchestrator = Orchestrator(scope, modules, analysis=AnalysisLayer())
     results = orchestrator.run([args.target])

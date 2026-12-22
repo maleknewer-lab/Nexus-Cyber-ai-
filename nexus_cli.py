@@ -11,11 +11,17 @@ Examples
     # List the targets declared in a scope file (no scanning).
     python nexus_cli.py --scope scope/scope.example.yaml --list
 
-    # Run recon over every authorized target and save a JSON report.
+    # Run every module (recon, SAST, SCA, DAST) over all authorized targets.
     python nexus_cli.py --scope scope/scope.yaml --report out/findings.json
 
-    # Run recon over one named target only.
+    # Run over one named target only.
     python nexus_cli.py --scope scope/scope.yaml --target xpark-staging
+
+    # Static only (no traffic to the running app): skip recon + DAST.
+    python nexus_cli.py --scope scope/scope.yaml --skip-module recon --skip-module dast
+
+    # Include ZAP's active scan for targets that opt in via allow_active_scan.
+    python nexus_cli.py --scope scope/scope.yaml --dast-active
 
 Nothing is scanned unless the scope file has `authorized: true` and the target
 is explicitly listed. Point this only at assets you own and are permitted to test.
@@ -30,8 +36,10 @@ import sys
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from modules.analysis import AnalysisLayer
+from modules.dast import DastModule
 from modules.recon import ReconModule
 from modules.sast import SastModule
+from modules.sca import ScaModule
 from reporting import reporter
 
 
@@ -47,11 +55,24 @@ def build_modules(args: argparse.Namespace):
     if args.semgrep_config:
         sast_opts["configs"] = args.semgrep_config
 
-    return [
-        ReconModule(recon_opts),
-        SastModule(sast_opts),
-        # Phase 3+: DastModule() slots in here.
+    sca_opts = {}
+    if args.sca_tool:
+        sca_opts["tools"] = args.sca_tool
+
+    dast_opts = {"active": args.dast_active}
+    if args.dast_tool:
+        dast_opts["tools"] = args.dast_tool
+    if args.nuclei_templates:
+        dast_opts["nuclei_templates"] = args.nuclei_templates
+
+    pipeline = [
+        ("recon", ReconModule(recon_opts)),
+        ("sast", SastModule(sast_opts)),
+        ("sca", ScaModule(sca_opts)),
+        ("dast", DastModule(dast_opts)),
     ]
+    skip = set(args.skip_module or ())
+    return [module for name, module in pipeline if name not in skip]
 
 
 def build_analysis(args: argparse.Namespace):
@@ -75,6 +96,18 @@ def main(argv=None) -> int:
     parser.add_argument("--ports", help="Override nmap port list for network targets.")
     parser.add_argument("--semgrep-config", action="append",
                         help="Override semgrep config (repeatable), e.g. p/nodejs.")
+    parser.add_argument("--sca-tool", action="append", choices=["npm-audit", "osv-scanner"],
+                        help="Restrict SCA to these tools (repeatable). Default: both.")
+    parser.add_argument("--dast-tool", action="append", choices=["zap", "nuclei"],
+                        help="Restrict DAST to these tools (repeatable). Default: both.")
+    parser.add_argument("--dast-active", action="store_true",
+                        help="Run ZAP's ACTIVE scan (attack payloads). Only applies to "
+                             "targets with `allow_active_scan: true` in scope.yaml.")
+    parser.add_argument("--nuclei-templates", action="append",
+                        help="nuclei template path/dir to use (repeatable).")
+    parser.add_argument("--skip-module", action="append",
+                        choices=["recon", "sast", "sca", "dast"],
+                        help="Skip a module (repeatable), e.g. --skip-module dast.")
     parser.add_argument("--suppress-rule", action="append",
                         help="Rule id to mark as false positive (repeatable).")
     parser.add_argument("--no-analysis", action="store_true",
@@ -98,8 +131,9 @@ def main(argv=None) -> int:
         if not scope.targets:
             print("  (no targets declared)")
         for name, target in scope.targets.items():
+            active = "  active-scan=allowed" if target.allow_active_scan else ""
             print(f"  - {name} [{target.type.value}] "
-                  f"hosts={target.hosts} urls={target.urls}")
+                  f"hosts={target.hosts} urls={target.urls}{active}")
         return 0
 
     if not scope.authorized:

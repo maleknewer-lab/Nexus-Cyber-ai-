@@ -68,8 +68,9 @@ def lookup(f: Finding) -> Optional[Entry]:
         return next((e for n in numbers for e in known if n in e.cwe), None)
 
     found = by_pattern(str(f.evidence.get("check_id") or ""))
-    if f.source_module == "sast":
-        # A semgrep title is a whole sentence that may mention other weaknesses.
+    if f.source_module in ("sast", "authz"):
+        # A semgrep title is a whole sentence that may mention other weaknesses,
+        # an authz title contains a path of the application.
         found = found or by_cwe() or by_pattern(f.title)
     else:
         # ZAP gives one CWE to many alerts; their short titles are more exact.

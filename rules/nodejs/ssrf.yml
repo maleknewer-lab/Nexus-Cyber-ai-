@@ -1,0 +1,52 @@
+rules:
+  - id: nexus-ssrf
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      SSRF: request data chooses the address the server connects to, which can
+      reach internal services. Allow known hosts only.
+    metadata:
+      cwe: ["CWE-918"]
+      owasp: ["A10:2021 - Server-Side Request Forgery"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      # The host is fixed; only path or query come from the request.
+      - pattern-regex: '`https?://[^`$/]+/[^`]*`'
+      - pattern-regex: '["'']https?://[^"''/]+/[^"'']*["'']\s*\+[^;,\n]*'
+      - pattern-regex: '`\$\{(?:process\.env\.\w+|[A-Z][A-Z0-9_]*|[\w.]*(?:[Bb]ase|[Hh]ost|BASE|HOST|URL)\w*)\}/[^`]*`'
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $LIST.includes($X)
+              - pattern: $LIST.has($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: "axios({..., url: $URL, ...})"
+              - pattern: axios.$METHOD($URL, ...)
+              - pattern: got($URL, ...)
+              - pattern: got.$METHOD($URL, ...)
+              - pattern: needle.$METHOD($URL, ...)
+              - pattern: superagent.$METHOD($URL, ...)
+              - pattern: request($URL, ...)
+              - pattern: request.$METHOD($URL, ...)
+              - pattern: http.get($URL, ...)
+              - pattern: https.get($URL, ...)
+              - pattern: http.request($URL, ...)
+              - pattern: https.request($URL, ...)
+              - pattern: $PAGE.goto($URL, ...)
+          - focus-metavariable: $URL

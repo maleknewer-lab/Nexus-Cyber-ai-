@@ -10,10 +10,10 @@ within the legal/ethical boundaries defined in [`docs/DESIGN.md`](docs/DESIGN.md
 > marked `authorized: true`. Scope is enforced **in code** (fail-closed), not
 > just by convention.
 
-## Status — Phases 1–4
+## Status — Phases 1–5
 
-Foundation, static analysis, dependency scanning, DAST, reporting and the
-knowledge base from the roadmap:
+Foundation, static analysis, dependency scanning, DAST, reporting, the knowledge
+base, custom rules and assisted authorization testing from the roadmap:
 
 - **Orchestrator + CLI** — reads `scope.yaml`, runs modules in order, and
   refuses any target not explicitly in scope.
@@ -26,8 +26,16 @@ knowledge base from the roadmap:
   security headers (web) and nmap port scan (network). Uses `requests` and
   `python-nmap` only — **no scapy, no root**.
 - **SAST module** (`modules/sast.py`) — runs **semgrep** over the target's
-  `code_path` and maps results onto the Finding schema. Default rule packs are
-  tuned for Node.js (`p/javascript`, `p/typescript`, `p/nodejs`, `p/owasp-top-ten`).
+  `code_path` and maps results onto the Finding schema. Runs the bundled rules
+  plus registry packs for Node.js (`p/javascript`, `p/typescript`, `p/nodejs`,
+  `p/owasp-top-ten`). Without access to semgrep.dev the bundled rules still run and
+  the packs are listed as not scanned.
+- **Bundled semgrep rules** (`rules/nodejs/`) — SQL/NoSQL/command/code injection,
+  path traversal, uploads, hard-coded secrets, CORS, cookies, sessions, JWT, TLS,
+  mass assignment, client-controlled roles, SSRF, weak crypto. Offline only:
+  `--semgrep-config nexus-nodejs`.
+- **Authorization module** (`modules/authz.py`) — assisted testing of access control
+  and business logic, see [below](#authorization-and-business-logic-tests).
 - **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
   known false positives (vendored/generated/test paths, user-listed rule ids) by
   marking them `false_positive`, and assigns a rough CVSS score. Conservative:
@@ -60,7 +68,8 @@ knowledge base from the roadmap:
 
 ```
 core/            # finding schema, scope, orchestrator, scan history, false-positive marks
-modules/         # recon.py, sast.py, sca.py, dast.py, analysis.py
+modules/         # recon.py, sast.py, authz.py, js_routes.py, sca.py, dast.py, analysis.py
+rules/           # bundled semgrep rules
 reporting/       # HTML, JSON and console reports
 webui/           # local web UI (FastAPI + one HTML page)
 scope/           # scope.example.yaml  (copy to scope.yaml and edit)
@@ -142,7 +151,7 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
    python nexus_cli.py --scope scope/scope.yaml --list
    ```
 
-3. Run the pipeline (recon → SAST → SCA → DAST) and write a JSON report:
+3. Run the pipeline (recon → SAST → AUTHZ → SCA → DAST) and write a JSON report:
 
    ```bash
    python nexus_cli.py --scope scope/scope.yaml --report out/findings.json -v
@@ -156,6 +165,29 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
 
    - Write the HTML report: `--html out/report.html`.
    - Leave the scan out of the history: `--no-history`.
+
+## Authorization and business-logic tests
+
+Whether user B may open user A's invoice depends on what the application is meant
+to do, so no scanner can decide it. The `authz` module reads the Express routes from
+`code_path`, follows routers across files, and sees which login and role checks run
+before each route. It then reports, in the same Finding format as everything else:
+
+- **suspicions** (low to high): no check is visible — missing login, admin route
+  without a role check, IDOR, extra fields that raise a role, client-supplied price,
+  workflow step without a status check, unsigned webhook;
+- **manual tests** (info): a check is visible, but only a test shows if it is right;
+- a **route map** with the checks before each route.
+
+Each one carries a test plan: accounts needed, steps, a `curl` request, and what a
+safe or vulnerable answer looks like. **Nothing is sent to the application**; run
+the tests yourself, on a local or staging copy. A suspicion is not a confirmed
+vulnerability. When a test shows the route is safe, mark the finding as a false
+positive with that reason, and it stays quiet in later scans.
+
+Limits: only Express-style routes (`app.get`, `router.post`, `.route()`), not NestJS,
+Fastify or Next.js; routers loaded dynamically are reported with their mount point
+unknown.
 
 ## History, comparison and false positives
 
@@ -194,7 +226,8 @@ pytest -q
 ```
 
 The test suite contacts **no** live targets: network calls are mocked and the
-scope gate is verified to fail closed.
+scope gate is verified to fail closed. The bundled rules are tested with the real
+semgrep on annotated samples in `tests/fixtures/rules`.
 
 ## Safety / Rules of Engagement
 

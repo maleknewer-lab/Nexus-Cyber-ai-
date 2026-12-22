@@ -78,6 +78,9 @@ pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid
 #history tr[aria-current=true] td { background: var(--bg); }
 .detail p { margin: 0 0 8px; }
 .detail a { color: var(--accent); }
+.plan { border-inline-start: 3px solid var(--accent); padding-inline-start: 14px; margin: 8px 0 12px; }
+.plan ol { margin: 0 0 8px; padding-inline-start: 22px; }
+.plan pre { margin-bottom: 8px; }
 summary { cursor: pointer; margin-top: 14px; }
 </style>
 </head>
@@ -184,6 +187,7 @@ const TOKEN = document.querySelector("meta[name=nexus-token]").content;
 const MODULES = [
   ["recon", "تقنيات الخادم وترويسات الأمان والمنافذ. يتصل بالهدف"],
   ["sast", "تحليل الكود المصدري عبر semgrep"],
+  ["authz", "مسارات Express الحساسة وخطة اختبار يدوي للصلاحيات وسير العمل. يقرأ الكود فقط"],
   ["sca", "ثغرات المكتبات عبر npm audit وosv-scanner"],
   ["dast", "فحص التطبيق أثناء عمله عبر ZAP وnuclei. يتصل بالهدف"],
 ];
@@ -516,11 +520,25 @@ function detailRow(f) {
     cell.append(el("p", { className: "ltr" }, safe
       ? el("a", { href: ref, textContent: ref, target: "_blank", rel: "noopener noreferrer" }) : ref));
   }
-  const { code_hash, suppressed_by, suppressed_reason, ...evidence } = f.evidence;
+  const { code_hash, suppressed_by, suppressed_reason, test_plan: plan, routes, ...evidence } = f.evidence;
+  if (plan) cell.append(testPlan(plan));
+  if (routes) cell.append(el("pre", { textContent: routes.join("\n") }));
   if (suppressed_reason) cell.append(el("p", {}, el("strong", { textContent: "سبب الكبت: " }), el("bdi", { textContent: suppressed_reason })));
   if (Object.keys(evidence).length) cell.append(el("pre", { textContent: JSON.stringify(evidence, null, 2) }));
   cell.append(markControls(f));
   return el("tr", {}, el("td", { colSpan: 6 }, cell));
+}
+
+function testPlan(plan) {
+  const line = (label, text) => el("p", {}, el("strong", { textContent: `${label}: ` }), text);
+  return el("div", { className: "plan" },
+    el("p", {}, el("strong", { textContent: "خطة الاختبار اليدوي " }), el("span", { className: "muted", textContent: "(على نسخة محلية أو تجريبية فقط)" })),
+    line("التجهيز", plan.setup),
+    el("ol", {}, ...plan.steps.map(step => el("li", { textContent: step }))),
+    el("pre", { textContent: plan.request }),
+    line("سليم إذا", plan.safe),
+    line("ثغرة إذا", plan.vulnerable),
+    plan.related.length ? line("خطوات أخرى على المورد نفسه", el("span", { className: "ltr", textContent: plan.related.join(", ") })) : null);
 }
 
 function markControls(f) {

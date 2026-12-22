@@ -18,7 +18,7 @@ from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from nexus_cli import build_analysis, build_modules, build_parser
 
-MODULES = ("recon", "sast", "sca", "dast")
+MODULES = ("recon", "sast", "authz", "sca", "dast")
 _MAX_LOG_LINES = 5000
 
 log = logging.getLogger("nexus.web")

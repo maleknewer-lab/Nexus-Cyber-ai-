@@ -48,9 +48,11 @@ _EVIDENCE_AR = {
     "extracted": "ما استُخرج", "headers": "الترويسات", "status_code": "رمز الاستجابة",
     "port": "المنفذ", "protocol": "البروتوكول", "service": "الخدمة", "product": "المنتج",
     "disallow": "المسارات", "affected": "كل المواضع المتأثرة", "matcher": "المطابقة", "type": "النوع",
+    "route": "المسار", "routes": "المسارات", "handler": "دالة المسار", "middleware": "خطوات التحقق قبله",
 }
 # Bookkeeping, or already shown elsewhere on the finding.
-_EVIDENCE_HIDDEN = {"code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged"}
+_EVIDENCE_HIDDEN = {"code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged",
+                    "test_plan"}
 
 
 def _evidence(f: Finding) -> List[Dict[str, Any]]:
@@ -62,12 +64,17 @@ def _evidence(f: Finding) -> List[Dict[str, Any]]:
             if len(value) <= len(f.evidence.get("instances") or ()):
                 continue  # the examples already show them all
             text = "\n".join(map(str, value))
+        elif key == "routes":
+            text = "\n".join(map(str, value))
+        elif key == "middleware":
+            text = ", ".join(map(str, value))
         elif isinstance(value, (dict, list)):
             text = json.dumps(value, ensure_ascii=False, indent=2)
         else:
             text = str(value)
         rows.append({"label": _EVIDENCE_AR.get(key, key), "text": text,
-                     "block": key in ("code", "curl", "affected") or isinstance(value, (dict, list))})
+                     "block": key in ("code", "curl", "affected") or (
+                         isinstance(value, (dict, list)) and key != "middleware")})
     return rows
 
 

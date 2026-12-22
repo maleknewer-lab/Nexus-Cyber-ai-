@@ -1,0 +1,137 @@
+# CORS, cookies, sessions, JWT and TLS settings.
+rules:
+  - id: nexus-cors-any-origin-with-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      CORS lets any website send requests with the user's cookies and read the
+      answers. List the allowed origins.
+    metadata:
+      cwe: ["CWE-942"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: "cors({..., origin: true, ...})"
+          - pattern: "cors({..., origin: ($O, $CB) => $CB(null, true), ...})"
+          - pattern: "cors({..., origin: ($O, $CB) => { $CB(null, true); }, ...})"
+          - pattern: "cors({..., origin: function (...) { $CB(null, true); }, ...})"
+      - pattern: "cors({..., credentials: true, ...})"
+
+  - id: nexus-cors-reflected-origin
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "CORS header repeats the caller's Origin, which allows every website. Compare it with a list first."
+    metadata:
+      cwe: ["CWE-942"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - pattern: req.headers.origin
+      - pattern: req.headers['origin']
+      - pattern: req.get('origin')
+      - pattern: req.get('Origin')
+      - pattern: req.header('origin')
+      - pattern: req.header('Origin')
+    pattern-sanitizers:
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $LIST.includes($X)
+              - pattern: $LIST.has($X)
+              - pattern: $LIST.indexOf($X)
+              - pattern: $RE.test($X)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.$SET($HEADER, $VALUE)
+          - metavariable-regex: { metavariable: $SET, regex: '^(header|setHeader|set)$' }
+          - metavariable-regex: { metavariable: $HEADER, regex: '(?i)^["'']access-control-allow-origin["'']$' }
+          - focus-metavariable: $VALUE
+
+  - id: nexus-cors-wildcard
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      CORS is open to every website. Fine for public data only; otherwise list the
+      allowed origins.
+    metadata:
+      cwe: ["CWE-942"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: LOW
+    pattern-either:
+      - pattern: cors()
+      - pattern: "cors({..., origin: '*', ...})"
+      - pattern: $RES.header('Access-Control-Allow-Origin', '*')
+      - pattern: $RES.setHeader('Access-Control-Allow-Origin', '*')
+      - pattern: $RES.set('Access-Control-Allow-Origin', '*')
+
+  - id: nexus-cookie-without-protection
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Login cookie without httpOnly and secure: scripts can read it, or it travels
+      over plain HTTP. Set httpOnly, secure and sameSite.
+    metadata:
+      cwe: ["CWE-1004", "CWE-614"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $RES.cookie("$NAME", $VALUE)
+          - patterns:
+              - pattern: "$RES.cookie(\"$NAME\", $VALUE, {...})"
+              - pattern-not: "$RES.cookie(\"$NAME\", $VALUE, {..., httpOnly: $H, ..., secure: $S, ...})"
+              - pattern-not: "$RES.cookie(\"$NAME\", $VALUE, {..., ...$OPTS, ...})"
+          - pattern: "$RES.cookie(\"$NAME\", $VALUE, {..., httpOnly: false, ...})"
+          - pattern: "$RES.cookie(\"$NAME\", $VALUE, {..., secure: false, ...})"
+      - metavariable-regex: { metavariable: $NAME, regex: '(?i).*(sess|sid|auth|token|jwt|user|remember|login).*' }
+
+  - id: nexus-session-cookie-settings
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Session cookie is not restricted to HTTPS, or scripts can read it. Set
+      cookie.secure to true (in production) and leave httpOnly on.
+    metadata:
+      cwe: ["CWE-614", "CWE-1004"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: "session({...})"
+          - pattern-not: "session({..., cookie: $C, ...})"
+          - pattern-not: "session({..., ...$OPTS, ...})"
+      - patterns:
+          - pattern: "session({..., cookie: {...}, ...})"
+          - pattern-not: "session({..., cookie: {..., secure: $S, ...}, ...})"
+          - pattern-not: "session({..., cookie: {..., ...$OPTS, ...}, ...})"
+      - pattern: "session({..., cookie: {..., secure: false, ...}, ...})"
+      - pattern: "session({..., cookie: {..., httpOnly: false, ...}, ...})"
+
+  - id: nexus-jwt-unsafe-verification
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "JWT is accepted without a full check (algorithm \"none\" or expiry ignored)."
+    metadata:
+      cwe: ["CWE-347"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: "$JWT.verify($T, $K, {..., algorithms: [..., 'none', ...], ...}, ...)"
+      - pattern: "$JWT.verify($T, $K, {..., ignoreExpiration: true, ...}, ...)"
+      - pattern: "$JWT.sign($T, $K, {..., algorithm: 'none', ...}, ...)"
+
+  - id: nexus-tls-verification-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "TLS certificate checks are switched off, so the connection can be intercepted."
+    metadata:
+      cwe: ["CWE-295"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: "({..., rejectUnauthorized: false, ...})"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = $V

@@ -212,6 +212,46 @@
     const { name, phone } = req.body;
     await user.update({ name, phone });
 
+- id: client-controlled-role
+  title: صلاحية يحددها المستخدم بنفسه
+  match: 'client-controlled-role'
+  explanation: >-
+    يقرر الخادم صلاحية المستخدم من قيمة أرسلها المتصفح، كحقل role في الطلب أو ترويسة، فيستطيع أي
+    مستخدم أن يعلن نفسه مديراً.
+  fix: >-
+    اقرأ الدور من الجلسة أو من توكن تحقق الخادم من توقيعه، أو من قاعدة البيانات، ولا تقرأه من
+    الطلب أبداً.
+  example: |
+    if (req.user.role !== 'admin') return res.sendStatus(403);
+
+- id: business-logic
+  title: خلل في منطق العمل
+  cwe: [472, 840, 841]
+  match: 'authz-(?:price|workflow)'
+  explanation: >-
+    كل طلب صحيح وحده، لكن الخادم يثق بأن المستخدم سيتبع الخطوات بالترتيب وبالقيم التي عرضتها
+    الصفحة. يرسل المهاجم الطلبات مباشرة فيتجاوز الدفع أو يكرر الاسترداد أو يغيّر السعر.
+  fix: >-
+    احسب الأسعار والخصومات على الخادم من قاعدة البيانات. افحص حالة السجل قبل كل خطوة، وغيّرها في
+    استعلام واحد مشروط حتى لا ينجح طلبان متزامنان معاً.
+  example: |
+    const [changed] = await Booking.update({ status: 'confirmed' },
+      { where: { id, userId: req.user.id, status: 'paid' } });
+    if (!changed) return res.sendStatus(409);
+
+- id: webhook-signature
+  title: إشعارات خارجية دون تحقق من المرسل
+  match: 'authz-webhook'
+  explanation: >-
+    عنوان استقبال الإشعارات (webhook) معروف لمن يبحث عنه. دون التحقق من التوقيع يستطيع أي شخص
+    إرسال إشعار «تم الدفع» مزوّر.
+  fix: >-
+    تحقق من توقيع كل إشعار بالسر المشترك مع مزود الخدمة وعلى الجسم الخام للطلب، وتجاهل الإشعارات
+    المكررة بحفظ معرّفاتها.
+  example: |
+    const event = stripe.webhooks.constructEvent(
+      req.body, req.headers['stripe-signature'], process.env.WEBHOOK_SECRET);
+
 # ---- A02 Cryptographic Failures ------------------------------------------
 
 - id: weak-hash

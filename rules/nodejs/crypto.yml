@@ -1,0 +1,53 @@
+# Weak cryptography and unsafe parsing.
+rules:
+  - id: nexus-weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      MD5 or SHA-1 is used. Neither protects passwords or signatures; use bcrypt or
+      argon2 for passwords and SHA-256 or better elsewhere.
+    metadata:
+      cwe: ["CWE-328"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $C.createHash("$ALG", ...)
+          - pattern: $C.createHmac("$ALG", ...)
+          - pattern: createHash("$ALG", ...)
+      - metavariable-regex: { metavariable: $ALG, regex: '(?i)^(md4|md5|sha-?1|ripemd160)$' }
+
+  - id: nexus-insecure-random
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Math.random() is predictable, so it must not create tokens, codes or
+      passwords. Use crypto.randomBytes, randomInt or randomUUID.
+    metadata:
+      cwe: ["CWE-338"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: const $NAME = <... Math.random() ...>
+          - pattern: let $NAME = <... Math.random() ...>
+          - pattern: $OBJ.$NAME = <... Math.random() ...>
+          - pattern: "({..., $NAME: <... Math.random() ...>, ...})"
+      - metavariable-regex: { metavariable: $NAME, regex: '(?i).*(token|secret|password|passwd|otp|pin$|nonce|salt|session_?id|reset|verification|coupon|voucher).*' }
+
+  - id: nexus-unsafe-deserialization
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Unsafe parsing: node-serialize runs code from its input, and yaml.load does so
+      in js-yaml before version 4. Use JSON.parse, or a current js-yaml.
+    metadata:
+      cwe: ["CWE-502"]
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - pattern: $S.unserialize(...)
+          - pattern: yaml.load(...)
+          - pattern: jsyaml.load(...)
+      - pattern-not: "$Y.load($X, {..., schema: $SCHEMA, ...})"

@@ -38,7 +38,7 @@ phase's contribution is visible.
 
 Module types: `recon`, `sast` (semgrep), `sca` (npm audit / osv-scanner), `dast`
 (OWASP ZAP + nuclei). Since Phase 3, **A06 is scored against `sca`/`dast`, not
-`sast`** — so a SAST-only run now has 4 detectable categories instead of 5.
+`sast`** — so a SAST-only run had 4 detectable categories instead of 5 until Phase 5 added rules for more.
 
 ## Running it
 
@@ -48,11 +48,10 @@ Module types: `recon`, `sast` (semgrep), `sca` (npm audit / osv-scanner), `dast`
 # 1. Get the source
 ./benchmark/fetch_target_source.sh
 
-# 2. Scan + score. With semgrep.dev access, omit --sast-config to use the full
-#    registry packs; otherwise use the bundled offline ruleset:
-python benchmark/run_benchmark.py --sast-only \
-    --sast-config benchmark/rules/nodejs-basic.yml \
-    --report benchmark/report.json
+# 2. Scan + score. Uses the bundled rules, plus the registry packs if semgrep.dev
+#    can be reached. --sast-config benchmark/rules/nodejs-basic.yml repeats the
+#    old baselines below.
+python benchmark/run_benchmark.py --sast-only --report benchmark/report.json
 ```
 
 ### Static (SAST + SCA — no container needed)
@@ -129,5 +128,24 @@ SCA found 241 advisories across 70 npm packages in `package.json` and
 `frontend/package.json` (47 critical, 102 high). The DAST-only categories (A01,
 A04, A05 beyond recon, A07, A10) still need the **full run** on a machine with
 Docker; that is the next number to record here.
+
+## Phase 5 baseline (static: SAST + AUTHZ)
+
+Same source and environment, now with the bundled rules (`rules/nodejs`, no
+registry packs) and the authz module:
+
+```
+Active modules      : sast, authz
+Detection rate      : 100%  (7/7 detectable by sast+authz)
+Open findings       : 59  (sast 41, authz 18)
+Suppressed (FP)     : 4
+
+Detected : A01 [authz, sast], A02, A03, A05, A07, A08, A10 [sast]
+```
+
+A01, A05 and A07 are now also scored against static modules, so the rate is not
+comparable with the earlier ones. The rules were adjusted while looking at this
+source, so expect a lower rate on other code. Manual tests (info) do not count as
+detected.
 
 This file is the yardstick — update the baseline block as each phase lands.

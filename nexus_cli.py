@@ -81,7 +81,7 @@ def build_analysis(args: argparse.Namespace):
     return AnalysisLayer(suppress_rules=args.suppress_rule or None)
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nexus",
         description="Nexus Cyber-AI — assisted pentest framework for self-owned assets.",
@@ -113,7 +113,11 @@ def main(argv=None) -> int:
     parser.add_argument("--no-analysis", action="store_true",
                         help="Skip the analysis layer (raw findings).")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose logging.")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,

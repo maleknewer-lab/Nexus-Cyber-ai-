@@ -32,13 +32,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 from core.module_base import Module
+from core.proc import run_tool
 from core.scope import Scope, Target, TargetType
 
 _NPM_SEVERITY = {
@@ -331,13 +331,13 @@ class ScaModule(Module):
                 gen = ["npm", "install", "--package-lock-only", "--ignore-scripts",
                        "--no-audit", "--no-fund", "--package-lock=true", "--legacy-peer-deps"]
                 self.log.info("Generating lockfile for %s: %s", project_dir, " ".join(gen))
-                proc = subprocess.run(gen, cwd=work, capture_output=True, text=True, timeout=timeout)
+                proc = run_tool(gen, cwd=work, timeout=timeout)
                 if not (work / "package-lock.json").is_file():
                     raise RuntimeError(
                         "could not generate a lockfile: " + (proc.stderr or proc.stdout).strip()[-500:])
             cmd = ["npm", "audit", "--json"]
             self.log.info("Running: %s (in %s)", " ".join(cmd), project_dir)
-            proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout)
+            proc = run_tool(cmd, cwd=work, timeout=timeout)
             # npm audit exits 1 when vulnerabilities exist; parse stdout regardless.
             if not proc.stdout.strip():
                 raise RuntimeError(proc.stderr.strip()[-500:] or "npm audit produced no output")
@@ -349,8 +349,7 @@ class ScaModule(Module):
     def _run_osv(self, root: Path) -> Dict[str, Any]:
         cmd = ["osv-scanner", "scan", "source", "--format", "json", "-r", str(root)]
         self.log.info("Running: %s", " ".join(cmd))
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=float(self.options.get("timeout", 600)))
+        proc = run_tool(cmd, timeout=float(self.options.get("timeout", 600)))
         # Exit 1 = vulnerabilities found; 128 = no packages found.
         if proc.returncode == 128:
             return {"results": []}

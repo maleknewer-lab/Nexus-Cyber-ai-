@@ -34,7 +34,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -42,6 +41,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 from core.module_base import Module
 from core.owasp_map import owasp_from_cwes, owasp_from_tags
+from core.proc import run_tool
 from core.scope import Scope, Target, TargetType
 
 _ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
@@ -295,10 +295,8 @@ class DastModule(Module):
             os.chmod(workdir, 0o777)  # the ZAP container runs as a non-root user
             cmd = self._zap_command(base_url, active, workdir, report)
             self.log.info("Running: %s", " ".join(cmd))
-            proc = subprocess.run(
-                cmd, cwd=workdir, capture_output=True, text=True,
-                timeout=float(self.options.get("timeout", 3600)),
-            )
+            proc = run_tool(
+                cmd, cwd=workdir, timeout=float(self.options.get("timeout", 3600)))
             # ZAP exits non-zero when it finds warnings/failures; read the report regardless.
             for candidate in (workdir / report, Path("/zap/wrk") / report):
                 if candidate.is_file():
@@ -344,10 +342,7 @@ class DastModule(Module):
     def _run_nuclei(self, base_url: str) -> List[str]:
         cmd = self._nuclei_command(base_url)
         self.log.info("Running: %s", " ".join(cmd))
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=float(self.options.get("timeout", 3600)),
-        )
+        proc = run_tool(cmd, timeout=float(self.options.get("timeout", 3600)))
         if proc.returncode != 0 and not proc.stdout.strip():
             raise RuntimeError(proc.stderr.strip()[-500:] or f"nuclei exited {proc.returncode}")
         return proc.stdout.splitlines()

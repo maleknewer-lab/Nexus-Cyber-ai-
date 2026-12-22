@@ -7,6 +7,8 @@
 pyyaml>=6.0          # scope.yaml parsing
 requests>=2.31       # web recon (HTTP)
 python-nmap>=0.7.1   # network recon (requires the `nmap` binary installed)
+fastapi>=0.115         # local web UI (nexus_web.py)
+uvicorn>=0.30         # serves the web UI on 127.0.0.1
 semgrep>=1.60        # SAST static analysis (provides the `semgrep` binary)
 
 # --- External tools (not pip packages; each module degrades gracefully if absent) ---
@@ -18,3 +20,4 @@ semgrep>=1.60        # SAST static analysis (provides the `semgrep` binary)
 
 # --- dev / test (optional) ---
 pytest>=8.0
+httpx2>=2.0           # FastAPI's TestClient

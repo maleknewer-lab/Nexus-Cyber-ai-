@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -34,6 +33,7 @@ from core.finding import (
     Severity,
 )
 from core.module_base import Module
+from core.proc import run_tool
 from core.scope import Scope, Target, TargetType
 
 # Default semgrep registry configs, tuned for Node.js web apps.
@@ -168,12 +168,7 @@ class SastModule(Module):
             cmd += ["--config", cfg]
         cmd.append(str(code_path))
         self.log.info("Running: %s", " ".join(cmd))
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=float(self.options.get("timeout", 600)),
-        )
+        proc = run_tool(cmd, timeout=float(self.options.get("timeout", 600)))
         # semgrep exits non-zero when findings exist; parse stdout regardless.
         if not proc.stdout.strip():
             raise RuntimeError(proc.stderr.strip() or "semgrep produced no output")

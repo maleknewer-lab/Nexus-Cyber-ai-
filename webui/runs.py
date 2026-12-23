@@ -19,7 +19,7 @@ from core.scope import Scope, ScopeError
 import poc as poc_gen
 from nexus_cli import build_analysis, build_modules, build_parser
 
-MODULES = ("recon", "sast", "authz", "sca", "dast")
+MODULES = ("recon", "sast", "authz", "finance", "sca", "dast")
 _MAX_LOG_LINES = 5000
 
 log = logging.getLogger("nexus.web")

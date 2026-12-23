@@ -239,6 +239,113 @@
       { where: { id, userId: req.user.id, status: 'paid' } });
     if (!changed) return res.sendStatus(409);
 
+- id: money-amount
+  title: مبلغ دون حدود صحيحة
+  cwe: [1284]
+  match: 'finance-(?:amount|limit)'
+  explanation: >-
+    يقبل الخادم مبلغاً لم يتحقق من حدوده. المبلغ السالب يعكس اتجاه التحويل، والصفر ينشئ عمليات وهمية،
+    والمبلغ الكبير يتجاوز سياسة التطبيق أو يسترد أكثر مما دُفع.
+  fix: >-
+    تحقق على الخادم من كل مبلغ: رقم صحيح بأصغر وحدة للعملة، أكبر من صفر، وأقل من حد أقصى للعملية ولليوم.
+    في الاسترداد قارن مجموع المبالغ المستردة بالمبلغ المدفوع. وأضف قيد CHECK في قاعدة البيانات كحماية أخيرة.
+  example: |
+    const Transfer = z.object({
+      to: z.string().uuid(),
+      amountCents: z.number().int().positive().max(MAX_TRANSFER_CENTS),
+    }).strict();
+
+- id: balance-race
+  title: صرف الرصيد مرتين أو دون تغطية
+  cwe: [362, 367]
+  match: 'finance-(?:race|overdraft)|balance-lost-update'
+  explanation: >-
+    يقرأ الكود الرصيد ثم يحسب الرصيد الجديد ثم يكتبه. إن وصل طلبان معاً قرآ الرصيد القديم نفسه، فيُصرف المبلغ
+    مرتين ولا يُخصم إلا مرة. وإن لم يُفحص الرصيد أصلاً نزل تحت الصفر.
+  fix: >-
+    اجعل الفحص والخصم عبارة واحدة في قاعدة البيانات بشرط أن الرصيد يكفي، وتحقق من عدد السجلات التي تغيّرت. أو اقفل
+    السجل بـ SELECT ... FOR UPDATE داخل معاملة، وبترتيب ثابت للحسابات حتى لا يحدث deadlock. وأضف قيد
+    CHECK (balance >= 0).
+  example: |
+    const debit = await tx.wallet.updateMany({
+      where: { userId: user.id, balance: { gte: amount } },
+      data: { balance: { decrement: amount } },
+    });
+    if (debit.count !== 1) throw new Error('INSUFFICIENT_FUNDS');
+
+- id: money-transaction
+  title: عملية مالية غير مكتملة عند الخطأ
+  cwe: [460]
+  match: 'finance-atomicity|write-outside-transaction'
+  explanation: >-
+    تتكون العملية من عدة كتابات مستقلة. إن حدث خطأ بينها بقي بعضها دون الآخر: خُصم المبلغ ولم يصل، أو وصل ولم
+    يُسجَّل.
+  fix: >-
+    ضع كل كتابات العملية في معاملة واحدة، واستخدم داخلها كائن المعاملة (tx) في كل استعلام وليس الاتصال العام.
+    لا تستدعِ خدمة الدفع الخارجية داخل المعاملة: احفظ العملية بحالة pending، ثم استدعِ الخدمة، ثم حدّث الحالة.
+  example: |
+    await prisma.$transaction(async (tx) => {
+      await tx.wallet.update({ where: { id: from }, data: { balance: { decrement: amount } } });
+      await tx.wallet.update({ where: { id: to }, data: { balance: { increment: amount } } });
+      await tx.ledgerEntry.create({ data: { from, to, amount } });
+    });
+
+- id: payment-idempotency
+  title: تنفيذ العملية المالية مرتين
+  cwe: [837]
+  match: 'finance-idempotency|without-idempotency-key'
+  explanation: >-
+    لا يميّز الخادم الطلب المكرر من الطلب الجديد. ضغطة مزدوجة أو إعادة إرسال تلقائية أو إشعار دفع مكرر يحرّك
+    المال مرة ثانية.
+  fix: >-
+    اطلب من العميل مفتاحاً فريداً لكل عملية (Idempotency-Key)، واحفظه مع النتيجة تحت قيد UNIQUE في المعاملة نفسها،
+    وأعد النتيجة المحفوظة عند التكرار. ومرّر المفتاح نفسه إلى خدمة الدفع. وفي الإشعارات احفظ معرّف الحدث.
+  example: |
+    await stripe.refunds.create(
+      { payment_intent: payment.intentId, amount },
+      { idempotencyKey: `refund-${refund.id}` });
+
+- id: money-owner
+  title: تحريك أموال مستخدم آخر
+  match: 'finance-owner'
+  explanation: >-
+    يأخذ الخادم الحساب الذي يُخصم منه، أو العملية التي تُسترد، من الطلب دون أن يتحقق أنه للمستخدم الحالي. يكفي
+    تغيير المعرّف لسحب المال من حساب شخص آخر.
+  fix: >-
+    خذ حساب المصدر من الجلسة وليس من الطلب. وإن كان للمستخدم أكثر من حساب فأضف معرّفه إلى شرط الاستعلام نفسه.
+    واطلب تأكيداً إضافياً (رمز أو كلمة مرور) للعمليات الكبيرة.
+  example: |
+    const wallet = await tx.wallet.findFirst({ where: { id: walletId, userId: user.id } });
+    if (!wallet) return new Response(null, { status: 404 });
+
+- id: money-ledger
+  title: تغيير الرصيد دون سجل
+  match: 'finance-ledger'
+  explanation: >-
+    يتغير الرقم المحفوظ دون أثر يشرح السبب، فلا يمكن اكتشاف التلاعب أو تصحيح خطأ أو الرد على اعتراض عميل.
+  fix: >-
+    احفظ لكل حركة سجلاً لا يُعدَّل ولا يُحذف: المبلغ والطرفان والسبب ومنفّذ العملية والوقت، في المعاملة نفسها التي
+    تغيّر الرصيد. وقارن دورياً مجموع السجلات بالأرصدة.
+  example: |
+    await tx.ledgerEntry.createMany({ data: [
+      { transferId, walletId: from, amount: -amount },
+      { transferId, walletId: to, amount },
+    ] });
+
+- id: money-as-float
+  title: حساب المال بأرقام عشرية تقريبية
+  cwe: [681, 682, 1339]
+  match: 'money-(?:as-)?float'
+  explanation: >-
+    لا تمثّل الأرقام العشرية العائمة (float) الكسور بدقة: 0.1 + 0.2 لا تساوي 0.3. تتراكم الفروق في الأرصدة، ويمكن
+    استغلال التقريب بتكرار عمليات صغيرة جداً.
+  fix: >-
+    احفظ المبالغ واحسبها أعداداً صحيحة بأصغر وحدة للعملة (سنت، هللة)، أو بنوع DECIMAL في قاعدة البيانات ومكتبة مثل
+    decimal.js في الكود. وحدد قاعدة تقريب واحدة.
+  example: |
+    // schema.prisma
+    balanceCents BigInt @default(0)
+
 - id: webhook-signature
   title: إشعارات خارجية دون تحقق من المرسل
   match: 'authz-webhook'

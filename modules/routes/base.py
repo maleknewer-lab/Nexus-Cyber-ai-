@@ -12,7 +12,7 @@ import abc
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Callable, List, Optional, Set
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,15 @@ class Call:
         return self.name + ("()" if self.arguments else "")
 
 
+@dataclass(frozen=True)
+class Snippet:
+    """A function of the project, comments blanked."""
+
+    file: str
+    line: int
+    text: str
+
+
 @dataclass
 class Route:
     """One entry point: an HTTP route, or a function clients can call directly."""
@@ -63,6 +72,9 @@ class Route:
     unsure: Optional[str] = None
     #: What the handler does with its input. None: derived in modules.authz.
     facts: Optional["Facts"] = None
+    #: The handler and, after it, the project functions it calls, also in other files.
+    #: Read on demand, since only modules.finance looks that far.
+    trace: Callable[[], List[Snippet]] = field(default=list, repr=False, compare=False)
 
     @property
     def name(self) -> str:

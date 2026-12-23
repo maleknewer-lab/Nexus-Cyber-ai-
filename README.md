@@ -32,10 +32,12 @@ base, custom rules and assisted authorization testing from the roadmap:
   the packs are listed as not scanned.
 - **Bundled semgrep rules** (`rules/nodejs/`) — SQL/NoSQL/command/code injection,
   path traversal, uploads, hard-coded secrets, CORS, cookies, sessions, JWT, TLS,
-  mass assignment, client-controlled roles, SSRF, weak crypto. Offline only:
+  mass assignment, client-controlled roles, SSRF, weak crypto, money handling. Offline only:
   `--semgrep-config nexus-nodejs`.
 - **Authorization module** (`modules/authz.py`) — assisted testing of access control
   and business logic, see [below](#authorization-and-business-logic-tests).
+- **Finance module** (`modules/finance.py`) — safeguards of code that moves money, see
+  [below](#financial-checks).
 - **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
   known false positives (vendored/generated/test paths, user-listed rule ids) by
   marking them `false_positive`, and assigns a rough CVSS score. Conservative:
@@ -68,7 +70,7 @@ base, custom rules and assisted authorization testing from the roadmap:
 
 ```
 core/            # finding schema, scope, orchestrator, scan history, false-positive marks
-modules/         # recon.py, sast.py, authz.py, routes/ (one reader per framework), sca.py, dast.py, analysis.py
+modules/         # recon.py, sast.py, authz.py, finance.py, routes/ (one reader per framework), sca.py, dast.py, analysis.py
 rules/           # bundled semgrep rules
 reporting/       # HTML, JSON and console reports
 webui/           # local web UI (FastAPI + one HTML page)
@@ -151,7 +153,7 @@ For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
    python nexus_cli.py --scope scope/scope.yaml --list
    ```
 
-3. Run the pipeline (recon → SAST → AUTHZ → SCA → DAST) and write a JSON report:
+3. Run the pipeline (recon → SAST → AUTHZ → FINANCE → SCA → DAST) and write a JSON report:
 
    ```bash
    python nexus_cli.py --scope scope/scope.yaml --report out/findings.json -v
@@ -195,6 +197,35 @@ recognised and listed as not scanned. [`docs/DESIGN.md`](docs/DESIGN.md) describ
 to add one. Further limits: Express routers loaded dynamically are reported with their
 mount point unknown; tRPC and GraphQL operations are not read one by one; a Next.js page
 that shows data without a login check is not reported.
+
+## Financial checks
+
+The `finance` module finds the routes that move money (a balance is written, a payment
+service is called, or the path says so), follows them into the services they call, also
+in other files, and looks for the safeguards such code needs:
+
+| Check | Suspicion when the code shows no ... |
+|-------|--------------------------------------|
+| `finance-amount` | refusal of zero and negative amounts |
+| `finance-limit` | maximum amount, or cap on a refund |
+| `finance-overdraft` | comparison of the balance before a debit |
+| `finance-race` | lock or conditional update, so that two requests at once spend a balance twice |
+| `finance-atomicity` | transaction around several writes |
+| `finance-idempotency` | idempotency key or state check against a repeated request |
+| `finance-owner` | link between the account in the request and the current user |
+| `finance-ledger` | record of the movement |
+
+The results work like those above: suspicions, manual tests where a safeguard is visible,
+each with a test plan, and a map of the money routes with their safeguards. A finding
+names the file and line of the balance update. **Nothing is sent to the application.**
+
+It reads Express and Next.js code that uses Prisma, Sequelize, Mongoose, TypeORM,
+Drizzle, Knex or plain SQL. It works with patterns: safeguards in the database itself
+(`CHECK`, `UNIQUE`, triggers) are not seen, and neither are balances under unusual names.
+A clean result is therefore no proof, and no replacement for an audit before real money
+is involved. Six semgrep rules (`rules/nodejs/finance.yml`) add what is visible in one
+place, also in scheduled jobs: floating-point money, writes outside their transaction,
+payments without an idempotency key, amounts taken from the request.
 
 ## History, comparison and false positives
 

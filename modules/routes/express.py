@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -197,7 +198,8 @@ class _ExpressProject(Project):
                     calls = [c for span in event.args for c in f.calls(span)]
                     if calls:
                         out.append(Route(event.method, _join(prefix, path), f.rel, f.line(event.pos),
-                                         before + calls[:-1], calls[-1], mounted))
+                                         before + calls[:-1], calls[-1], mounted,
+                                         trace=partial(f.trace_argument, event.args[-1])))
                     continue
                 own: List[Call] = []
                 for span in event.args:

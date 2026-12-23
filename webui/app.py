@@ -42,7 +42,7 @@ _PAGE = Path(__file__).with_name("index.html")
 class RunRequest(BaseModel):
     scope: str
     targets: List[str]
-    modules: List[Literal["recon", "sast", "authz", "sca", "dast"]]
+    modules: List[Literal["recon", "sast", "authz", "finance", "sca", "dast"]]
     active: bool = False
 
 

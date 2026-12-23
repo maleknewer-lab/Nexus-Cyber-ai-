@@ -1,0 +1,140 @@
+# Mistakes in code that handles money, visible in a single place. They also cover
+# code no route leads to, such as scheduled jobs. What needs the whole path from
+# the route to the database is in modules/finance.py.
+rules:
+  - id: nexus-balance-lost-update
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The new balance is calculated in the application from a value read earlier. Two
+      requests at once overwrite each other. Let the database calculate, with a
+      condition on the balance, or lock the row.
+    metadata:
+      cwe: ["CWE-362"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $O.$BALANCE -= $X
+          - pattern: $O.$BALANCE += $X
+          - pattern: $O.$BALANCE = $O.$BALANCE - $X
+          - pattern: $O.$BALANCE = $O.$BALANCE + $X
+          - pattern: "$M.$F({..., data: {..., $BALANCE: $O.$BALANCE - $X, ...}, ...})"
+          - pattern: "$M.$F({..., data: {..., $BALANCE: $O.$BALANCE + $X, ...}, ...})"
+          - pattern: "$M.$F({..., $BALANCE: $O.$BALANCE - $X, ...}, ...)"
+          - pattern: "$M.$F({..., $BALANCE: $O.$BALANCE + $X, ...}, ...)"
+      - metavariable-regex: { metavariable: $BALANCE, regex: '(?i)^(\w*balance(_?(cents|minor|amount))?|credits|funds|(loyalty|reward|bonus)_?points)$' }
+      # Adding up a report, or answering the request.
+      - pattern-not: $RES.json(...)
+
+  - id: nexus-write-outside-transaction
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      This write runs inside a transaction callback but on the general connection, so
+      it stays when the transaction is rolled back. Use the transaction object.
+    metadata:
+      cwe: ["CWE-460"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern-inside: "$DB.$transaction(async ($TX) => { ... }, ...)"
+          - pattern-inside: "$DB.transaction(async ($TX) => { ... }, ...)"
+      - pattern-either:
+          - pattern: $DB.$MODEL.$WRITE(...)
+          - pattern: $DB.$WRITE(...)
+      - metavariable-regex: { metavariable: $WRITE, regex: '^(create|createMany|insert|update|updateMany|upsert|delete|deleteMany|\$executeRaw|\$executeRawUnsafe)$' }
+
+  - id: nexus-payment-without-idempotency-key
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      The payment service is asked to move money without an idempotency key. When the
+      request is repeated, the money moves twice.
+    metadata:
+      cwe: ["CWE-837"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    patterns:
+      - pattern: $STRIPE.$RESOURCE.create($PARAMS)
+      - metavariable-regex: { metavariable: $STRIPE, regex: '(?i)^(this\.)?\w*stripe\w*$' }
+      - metavariable-regex: { metavariable: $RESOURCE, regex: '^(paymentIntents|charges|refunds|transfers|payouts)$' }
+
+  - id: nexus-client-amount-to-payment
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The amount given to the payment service comes from the request, so the customer
+      sets the price. Calculate it on the server from the order.
+    metadata:
+      cwe: ["CWE-472"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $REQ.body
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.json()
+              - pattern: $REQ.formData()
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request)$' }
+    pattern-sanitizers:
+      # An order looked up by the id in the request has the price of the server.
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: { metavariable: $F, regex: '(?i)^(find|get|fetch|load|query|select|calc|compute|price)\w*$' }
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex: { metavariable: $F, regex: '(?i)^(find|get|fetch|load|query|calc|compute|price)\w*$' }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $STRIPE.$RESOURCE.create(...)
+              - pattern-inside: $STRIPE.checkout.sessions.create(...)
+          - metavariable-regex: { metavariable: $STRIPE, regex: '(?i)^(this\.)?\w*stripe\w*$' }
+          - pattern-either:
+              - pattern: "({..., amount: $AMOUNT, ...})"
+              - pattern: "({..., unit_amount: $AMOUNT, ...})"
+          - focus-metavariable: $AMOUNT
+
+  - id: nexus-money-as-float
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      An amount of money is handled as a floating-point number, which cannot hold most
+      decimal fractions exactly. Use whole cents or a decimal type.
+    metadata:
+      cwe: ["CWE-1339"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: parseFloat($X)
+          - metavariable-regex: { metavariable: $X, regex: '(?i).*(amount|balance|price)(_?\w{0,8})?$' }
+      # Sequelize
+      - patterns:
+          - pattern-either:
+              - pattern: "({..., $COLUMN: DataTypes.$TYPE, ...})"
+              - pattern: "({..., $COLUMN: {..., type: DataTypes.$TYPE, ...}, ...})"
+              - pattern: "({..., $COLUMN: DataTypes.$TYPE(...), ...})"
+              - pattern: "({..., $COLUMN: {..., type: DataTypes.$TYPE(...), ...}, ...})"
+          - metavariable-regex: { metavariable: $COLUMN, regex: '(?i)^\w*(amount|balance|price)$' }
+          - metavariable-regex: { metavariable: $TYPE, regex: '^(FLOAT|REAL|DOUBLE)$' }
+          - focus-metavariable: $COLUMN
+
+  - id: nexus-money-float-column
+    languages: [regex]
+    severity: WARNING
+    message: >-
+      A column that holds money has a floating-point type, so stored amounts are not
+      exact. Use whole cents or DECIMAL.
+    metadata:
+      cwe: ["CWE-1339"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: HIGH
+    paths:
+      include: ["*.prisma", "*.sql"]
+    pattern-regex: '(?im)^[ \t]*["`]?\w*(?:amount|balance|price)\w*["`]?[ \t]+(?:float|real|double)\b'

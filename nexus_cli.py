@@ -11,7 +11,7 @@ Examples
     # List the targets declared in a scope file (no scanning).
     python nexus_cli.py --scope scope/scope.example.yaml --list
 
-    # Run every module (recon, SAST, AUTHZ, SCA, DAST) over all authorized targets.
+    # Run every module (recon, SAST, AUTHZ, FINANCE, SCA, DAST) over all authorized targets.
     python nexus_cli.py --scope scope/scope.yaml --report out/findings.json
 
     # Run over one named target only.
@@ -46,6 +46,7 @@ from core.suppressions import SuppressionStore
 from modules.analysis import AnalysisLayer
 from modules.authz import AuthzModule
 from modules.dast import DastModule
+from modules.finance import FinanceModule
 from modules.recon import ReconModule
 from modules.sast import SastModule
 from modules.sca import ScaModule
@@ -80,6 +81,7 @@ def build_modules(args: argparse.Namespace):
         ("recon", ReconModule(recon_opts)),
         ("sast", SastModule(sast_opts)),
         ("authz", AuthzModule()),
+        ("finance", FinanceModule()),
         ("sca", ScaModule(sca_opts)),
         ("dast", DastModule(dast_opts)),
     ]
@@ -126,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--nuclei-templates", action="append",
                         help="nuclei template path/dir to use (repeatable).")
     parser.add_argument("--skip-module", action="append",
-                        choices=["recon", "sast", "authz", "sca", "dast"],
+                        choices=["recon", "sast", "authz", "finance", "sca", "dast"],
                         help="Skip a module (repeatable), e.g. --skip-module dast.")
     parser.add_argument("--suppress-rule", action="append",
                         help="Rule id to mark as false positive (repeatable).")

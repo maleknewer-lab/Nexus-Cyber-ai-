@@ -21,7 +21,7 @@ from modules.sast import BUNDLED, SastModule
 ROOT = Path(__file__).resolve().parent
 RULES = [rule for path in sorted((ROOT.parent / "rules" / "nodejs").glob("*.yml"))
          for rule in yaml.safe_load(path.read_text(encoding="utf-8"))["rules"]]
-NOTE = re.compile(r"\s*// (ruleid|ok): (\S+)")
+NOTE = re.compile(r"\s*(?://|--) (ruleid|ok): (\S+)")
 
 needs_semgrep = pytest.mark.skipif(shutil.which("semgrep") is None, reason="semgrep is not installed")
 

@@ -22,7 +22,7 @@ def test_default_pipeline_order(monkeypatch):
     monkeypatch.setattr("core.orchestrator.Orchestrator.run", lambda self, t: {})
     args = parse([])
     names = [m.name for m in build_modules(args)]
-    assert names == ["recon", "sast", "authz", "sca", "dast"]
+    assert names == ["recon", "sast", "authz", "finance", "sca", "dast"]
     dast = build_modules(args)[-1]
     assert dast.options["active"] is False
 
@@ -32,6 +32,6 @@ def test_skip_and_active_flags(monkeypatch):
     args = parse(["--skip-module", "recon", "--skip-module", "dast",
                   "--sca-tool", "osv-scanner", "--dast-active"])
     mods = build_modules(args)
-    assert [m.name for m in mods] == ["sast", "authz", "sca"]
-    assert mods[2].options["tools"] == ["osv-scanner"]
+    assert [m.name for m in mods] == ["sast", "authz", "finance", "sca"]
+    assert mods[3].options["tools"] == ["osv-scanner"]
     assert parse(["--dast-active"]).dast_active is True

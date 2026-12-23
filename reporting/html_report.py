@@ -48,7 +48,7 @@ _EVIDENCE_AR = {
     "extracted": "ما استُخرج", "headers": "الترويسات", "status_code": "رمز الاستجابة",
     "port": "المنفذ", "protocol": "البروتوكول", "service": "الخدمة", "product": "المنتج",
     "disallow": "المسارات", "affected": "كل المواضع المتأثرة", "matcher": "المطابقة", "type": "النوع",
-    "route": "المسار", "routes": "المسارات", "handler": "دالة المسار", "middleware": "خطوات التحقق قبله",
+    "route": "المسار", "routes": "المسارات", "handler": "دالة المسار", "seen_in": "الموضع في الكود", "middleware": "خطوات التحقق قبله",
 }
 # Bookkeeping, or already shown elsewhere on the finding.
 _EVIDENCE_HIDDEN = {"code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged",

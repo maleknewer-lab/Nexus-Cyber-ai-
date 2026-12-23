@@ -1,0 +1,9 @@
+model Wallet {
+  id      String @id
+  // ruleid: nexus-money-float-column
+  balance Float  @default(0)
+  // ok: nexus-money-float-column
+  amount  Decimal @db.Decimal(12, 2)
+  // ok: nexus-money-float-column
+  rating  Float
+}

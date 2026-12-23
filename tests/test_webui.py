@@ -150,7 +150,7 @@ def test_full_run_and_report(client, runs, pipeline, scope_file):
     assert report["web1"][0]["severity"] == "high"
     assert report["web1"][0]["cvss_score"] is not None  # analysis layer ran
 
-    assert pipeline.args.skip_module == ["sast", "authz", "sca"]
+    assert pipeline.args.skip_module == ["sast", "authz", "finance", "sca"]
     assert pipeline.args.dast_active is False
 
 

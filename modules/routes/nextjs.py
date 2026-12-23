@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
-from modules.routes.base import Call, Facts, Route, RouteMap, RouteReader
+from modules.routes.base import Call, Facts, Route, RouteMap, RouteReader, Snippet
 from modules.routes.js_source import EXTENSIONS, SKIP_DIRS, Project, SourceFile, close, split
 
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -162,8 +162,11 @@ def _step(f: SourceFile, name: str, guarded: bool) -> Call:
 
 
 def _route(f: SourceFile, method: str, path: str, pos: int, text: str, body: str,
-           arguments: Sequence[str] = ()) -> Route:
-    """``text`` is the exported expression, ``body`` the code that answers."""
+           arguments: Sequence[str] = (), origin: Optional[Tuple[SourceFile, str]] = None) -> Route:
+    """
+    ``text`` is the exported expression, ``body`` the code that answers, ``origin``
+    the file and the definition they come from.
+    """
     names = [n for n in dict.fromkeys(_CHECK_CALL.findall(body)) if n not in ("function", path)]
     # export const POST = withAuth(async (req) => ...)
     wrapper = re.match(r"\s*([\w$]+(?:\.[\w$]+)*)\s*\(", text)
@@ -174,7 +177,8 @@ def _route(f: SourceFile, method: str, path: str, pos: int, text: str, body: str
     role = bool(_ROLE_GUARD.search(body) and _REFUSES.search(body))
     handler = Call("handler", body, checks_login=role or bool(_NO_LOGIN.search(body)), checks_role=role)
     return Route(method, path, f.rel, f.line(pos), [s for s in steps if s.checks_login or s.checks_role], handler,
-                 framework="Next.js", facts=_facts(path, body, names, arguments) if body else None)
+                 framework="Next.js", facts=_facts(path, body, names, arguments) if body else None,
+                 trace=lambda: _trace(*(origin or (f, body)), text))
 
 
 def _names(pattern: str) -> List[str]:
@@ -240,13 +244,22 @@ def _expression(definition: str, name: str) -> str:
     return definition[m.end():] if m else ""
 
 
+def _wrapped(expression: str) -> List[str]:
+    """The names in ``withAuth(handler)``, which shows no code itself."""
+    if "=>" in expression or re.search(r"\bfunction\b", expression) or not expression:
+        return []
+    args = re.findall(r"(?<![\w$.])[\w$]+(?:\.[\w$]+)*", expression[:300])
+    return list(dict.fromkeys(args[1:] if "(" in expression else args))
+
+
 def _with_named_handler(f: SourceFile, expression: str, definition: str) -> str:
-    """``withAuth(handler)`` shows no code itself: add that of the names in it."""
     if "=>" in expression or re.search(r"\bfunction\b", expression) or not expression:
         return definition
-    args = re.findall(r"(?<![\w$.])[\w$]+(?:\.[\w$]+)*", expression[:300])
-    wrapped = args[1:] if "(" in expression else args
-    return "\n".join(filter(None, (f.definition(a) for a in dict.fromkeys(wrapped))))
+    return "\n".join(filter(None, map(f.definition, _wrapped(expression))))
+
+
+def _trace(f: SourceFile, definition: str, expression: str) -> List[Snippet]:
+    return f.trace(*_wrapped(expression), definition)
 
 
 def _app_routes(f: SourceFile, folders) -> List[Route]:
@@ -265,9 +278,10 @@ def _app_routes(f: SourceFile, folders) -> List[Route]:
                 found.append((names[-1], names[0], m.start()))
     routes = []
     for method, name, pos in found:
-        definition = f.definition(name)
+        owner, definition = f.locate(name)
         expression = _expression(definition, name)
-        routes.append(_route(f, method, path, pos, expression, _with_named_handler(f, expression, definition)))
+        routes.append(_route(f, method, path, pos, expression, _with_named_handler(owner, expression, definition),
+                             origin=(owner, definition)))
     return routes
 
 
@@ -278,15 +292,15 @@ def _pages_api(f: SourceFile, parts) -> List[Route]:
     m = re.search(r"\bexport\s+default\b|\bmodule\.exports\s*=", f.code)
     if path is None or m is None:
         return []
-    definition = f._default(2)
+    owner, definition = f._default(2)
     expression = _expression(definition, "")
-    body = _with_named_handler(f, expression, definition)
+    body = _with_named_handler(owner, expression, definition)
     named = re.findall(r"""\bmethod\s*(?:===?|!==?)\s*['"](\w+)['"]|\bcase\s+['"](\w+)['"]""", body)
     methods = [x for x in dict.fromkeys(a or b for a, b in named) if x in _METHODS]
     if not methods:
         # Nothing restricts the method, so a handler that writes does so for all.
         methods = ["ALL" if _WRITES.search(body) else "GET"]
-    return [_route(f, method, path, m.start(), expression, body) for method in methods]
+    return [_route(f, method, path, m.start(), expression, body, origin=(owner, definition)) for method in methods]
 
 
 # ---- server actions ----------------------------------------------------------------

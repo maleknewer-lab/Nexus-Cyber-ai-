@@ -42,6 +42,7 @@ from core.scope import Scope                         # noqa: E402
 from modules.analysis import AnalysisLayer           # noqa: E402
 from modules.authz import AuthzModule                # noqa: E402
 from modules.dast import DastModule                  # noqa: E402
+from modules.finance import FinanceModule            # noqa: E402
 from modules.recon import ReconModule                # noqa: E402
 from modules.sast import SastModule                  # noqa: E402
 from modules.sca import ScaModule                    # noqa: E402
@@ -50,7 +51,7 @@ from benchmark import scoring                        # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
-ALL_MODULES = ("recon", "sast", "authz", "sca", "dast")
+ALL_MODULES = ("recon", "sast", "authz", "finance", "sca", "dast")
 
 
 def build_modules(names, sast_config=None, dast_active=False):
@@ -59,6 +60,7 @@ def build_modules(names, sast_config=None, dast_active=False):
         "recon": lambda: ReconModule(),
         "sast": lambda: SastModule({"configs": sast_config} if sast_config else {}),
         "authz": lambda: AuthzModule(),
+        "finance": lambda: FinanceModule(),
         "sca": lambda: ScaModule(),
         "dast": lambda: DastModule({"active": dast_active}),
     }
@@ -76,7 +78,7 @@ def main(argv=None) -> int:
     parser.add_argument("--target", default="juice-shop")
     parser.add_argument("--modules", default=",".join(ALL_MODULES),
                         help="Comma-separated modules to run (default: all = "
-                             "recon,sast,authz,sca,dast). recon and dast need the running container.")
+                             "recon,sast,authz,finance,sca,dast). recon and dast need the running container.")
     parser.add_argument("--sast-only", action="store_true",
                         help="Shortcut for --modules sast (no running container required).")
     parser.add_argument("--dast-active", action="store_true",

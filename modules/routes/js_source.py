@@ -13,7 +13,7 @@ from bisect import bisect_right
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from modules.routes.base import Call
+from modules.routes.base import Call, Snippet
 
 log = logging.getLogger("nexus.authz")
 
@@ -144,6 +144,11 @@ _IMPORTS = (
 )
 _REEXPORT = re.compile(r"\bexport\s*(?:\*|\{([^}]*)\})\s*from\s*['\"]([^'\"\n]+)['\"]")
 _IDENT = re.compile(r"[\w$]+(?:\.[\w$]+)*")
+_CALLED = re.compile(r"(?<![\w$.])([\w$]+(?:\.[\w$]+)*)\s*(?:<[^()<>]*>)?\(")
+_PARSES = re.compile(r"\.(?:safe)?(?:parse|validate)(?:Async|Sync)?$", re.IGNORECASE)
+_SCHEMA = re.compile(r"(?<![\w$.])[\w$]*[sS]chema\b(?!\s*[.:])")
+_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "await", "async", "super", "typeof"}
+_TRACE_DEPTH, _MAX_TRACE = 4, 40
 # "@/*": ["./src/*"] in tsconfig.json
 _ALIAS = re.compile(r'"([^"*\n]+/)\*"\s*:\s*\[\s*"([^"*\n]*)\*"')
 
@@ -209,6 +214,10 @@ class SourceFile:
 
     def definition(self, dotted: str, hops: int = 2) -> str:
         """Source of the function ``dotted`` refers to, "" if it cannot be found."""
+        return self.locate(dotted, hops)[1]
+
+    def locate(self, dotted: str, hops: int = 2) -> Tuple["SourceFile", str]:
+        """Like :meth:`definition`, with the file it is in."""
         head, _, member = dotted.partition(".")
         member = member.split(".")[0]
         if head == "this":
@@ -220,25 +229,25 @@ class SourceFile:
             path, export = self.imports[head]
             other = self.project.file(path)
             if other is None:
-                return ""
+                return self, ""
             wanted = member if member not in ("", "bind", "call", "default") else (export or "")
             return other._exported(wanted, hops - 1) if wanted else other._default(hops - 1)
-        return self._define(member or head)
+        return self, self._define(member or head)
 
-    def _exported(self, name: str, hops: int) -> str:
+    def _exported(self, name: str, hops: int) -> Tuple["SourceFile", str]:
         found = self._define(name)
         if found or not hops:
-            return found
+            return self, found
         # index.ts that only passes on: export { a } from './a'; export * from './b'
         for m in _REEXPORT.finditer(self.text):
             names = {re.split(r"\s+as\s+", n.strip())[-1]: re.split(r"\s+as\s+", n.strip())[0]
                      for n in (m.group(1) or "").split(",")}
             path = self.project.resolve(self.path, m.group(2)) if m.group(1) is None or name in names else None
             other = self.project.file(path) if path else None
-            found = other._exported(names.get(name, name), hops - 1) if other else ""
+            where, found = other._exported(names.get(name, name), hops - 1) if other else (self, "")
             if found:
-                return found
-        return ""
+                return where, found
+        return self, ""
 
     def _define(self, name: str) -> str:
         n = re.escape(name)
@@ -248,14 +257,54 @@ class SourceFile:
              or re.search(rf"^[ \t]*(?:(?:public|private|protected|static|readonly)\s+)*{n}\s*(?::\s*(?=async\b|function\b|\(|[\w$.]+\()|=(?![=>]))", self.code, re.MULTILINE))
         return self._extent(m.start(), m.end()) if m else ""
 
-    def _default(self, hops: int) -> str:
+    def _default(self, hops: int) -> Tuple["SourceFile", str]:
         m = re.search(r"\b(?:module\.exports\s*=(?!=)|export\s+default\b)\s*", self.code)
         if m is None:
-            return ""
+            return self, ""
         name = re.match(r"([\w$]+)\s*(?:;|\n|$)", self.code[m.end():])
         if name and hops:
-            return self.definition(name.group(1), hops)
-        return self._extent(m.start(), m.end())
+            return self.locate(name.group(1), hops)
+        return self, self._extent(m.start(), m.end())
+
+    # ---- code behind a route ------------------------------------------
+
+    def trace(self, *roots: str) -> List[Snippet]:
+        """
+        ``roots`` (code of this file, or names used in it) and the project functions
+        they call, directly or through others. Calls on objects this reader does not
+        know, such as an ORM model, are left out rather than guessed.
+        """
+        queue: List[Tuple[SourceFile, str, int]] = []
+        for root in roots:
+            simple = _IDENT.fullmatch(root.strip())
+            queue.append((*(self.locate(root.strip()) if simple else (self, root)), 0))
+        seen, out = set(), []
+        while queue and len(out) < _MAX_TRACE:
+            f, code, depth = queue.pop(0)
+            if not code or (f.rel, code) in seen:
+                continue
+            seen.add((f.rel, code))
+            out.append(Snippet(f.rel, f.line(max(f.text.find(code), 0)), code))
+            if depth < _TRACE_DEPTH:
+                names = _CALLED.findall(mask(code)[0])
+                # Body.parse(input), validate(transferSchema): the schema holds the checks.
+                schemas = [n.rsplit(".", 1)[0] for n in names if _PARSES.search(n)] + _SCHEMA.findall(code)
+                known = [n for n in names if f._knows(n)] + schemas
+                queue += [(*f.locate(n), depth + 1) for n in dict.fromkeys(known)]
+        return out
+
+    def trace_argument(self, span: Tuple[int, int]) -> List[Snippet]:
+        """:meth:`trace` for ``(req, res) => {...}`` or ``wrap(controller.method)``."""
+        code = self.code[span[0]:span[1]]
+        if "=>" in code or re.search(r"\bfunction\b", code):
+            return self.trace(self.text[span[0]:span[1]])
+        return self.trace(*reversed(_IDENT.findall(code)))  # the wrapper last
+
+    def _knows(self, dotted: str) -> bool:
+        head, _, member = dotted.partition(".")
+        if not member or head == "this" or head in self.imports:
+            return head not in _KEYWORDS
+        return bool(re.search(rf"\bclass\s+{re.escape(head)}\b|\b{re.escape(head)}\s*(?::[^=\n]+)?=\s*(?:\{{|new\s)", self.code))
 
     def _extent(self, start: int, after: int) -> str:
         if self.code[after - 1] == "(":  # function or method: the body follows the parameters

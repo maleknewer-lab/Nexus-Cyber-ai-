@@ -62,6 +62,10 @@ _LIBRARY = re.compile(r"/auth/:\w+\*|/trpc/:")
 _PUBLIC_ACTION = re.compile(
     r"(?:handle|do|submit|send)?_?(?:sign_?(?:in|up|out)|log_?(?:in|out)|register|forgot|reset_?password|authenticate|"
     r"contact|magic_?link|newsletter)", _I)
+# Works with a one-time link instead of a login, wherever the file is.
+_TOKEN_ACTION = re.compile(r"(?:(?:re)?set|change|choose)_?password_?(?:with|by|from|via)_?(?:token|link|code)", _I)
+_SIGNS_OUT = re.compile(r"\b(?:sign|log)_?out\s*\(", _I)
+_OTHER_CALL = re.compile(r"\b(?:db|prisma|tx|\w*client|\w*repository)\.|\.(?:create|update|upsert|delete|insert|save|remove)\w*\s*\(", _I)
 _DENY_ALL = re.compile(r"(?:^|\.)(?:deny|forbid|block)_?(?:all|access)?$", _I)
 
 _SIGNATURE = re.compile(r"signature|hmac|constructEvent|timingSafeEqual|verifyWebhook", _I)
@@ -168,6 +172,9 @@ def assess(route: Route) -> List[Hit]:
     role, knows_user, auth, given = access.role, access.knows_user, access.login, access.given
     admin = bool(words & _ADMIN)
     public = bool(raw & _PUBLIC or action and _PUBLIC_ACTION.match(route.path)) and not admin
+    if action and (_TOKEN_ACTION.match(route.path)
+                   or _SIGNS_OUT.search(handler.body) and not _OTHER_CALL.search(handler.body)):
+        admin, public = False, True
     fields = facts.fields if facts else body_fields(handler.body)
     hits: List[Hit] = []
 

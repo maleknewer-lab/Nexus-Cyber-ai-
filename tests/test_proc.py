@@ -17,3 +17,11 @@ def test_windows_resolves_cmd_shims(monkeypatch):
     monkeypatch.setattr(proc.subprocess, "run", lambda cmd, **kw: seen.append(cmd))
     proc.run_tool(["npm", "audit"])
     assert seen == [[r"C:\nodejs\npm.cmd", "audit"]]
+
+
+def test_env_tools_are_added_to_path_once(monkeypatch):
+    monkeypatch.setenv("PATH", "other")
+    proc.use_env_tools()
+    proc.use_env_tools()
+    assert proc.os.environ["PATH"].split(proc.os.pathsep) == [
+        str(proc.Path(sys.executable).parent), "other"]

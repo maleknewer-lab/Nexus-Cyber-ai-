@@ -125,7 +125,7 @@ def test_find_manifests_skips_node_modules(tmp_path):
     (tmp_path / "frontend" / "package.json").write_text("{}")
     (tmp_path / "node_modules" / "x").mkdir(parents=True)
     (tmp_path / "node_modules" / "x" / "package.json").write_text("{}")
-    found = sorted(str(p.relative_to(tmp_path)) for p in find_manifests(tmp_path))
+    found = sorted(p.relative_to(tmp_path).as_posix() for p in find_manifests(tmp_path))
     assert found == ["frontend/package.json", "package.json"]
 
 

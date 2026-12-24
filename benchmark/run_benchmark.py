@@ -38,6 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from core.orchestrator import Orchestrator          # noqa: E402
+from core.proc import use_env_tools                # noqa: E402
 from core.scope import Scope                         # noqa: E402
 from modules.analysis import AnalysisLayer           # noqa: E402
 from modules.authz import AuthzModule                # noqa: E402
@@ -89,6 +90,7 @@ def main(argv=None) -> int:
                              "(those need semgrep.dev and are skipped without it).")
     parser.add_argument("--report", help="Write the JSON benchmark result here.")
     args = parser.parse_args(argv)
+    use_env_tools()
 
     scope = Scope.from_file(args.scope)
     ground_truth = yaml.safe_load(Path(args.ground_truth).read_text(encoding="utf-8"))

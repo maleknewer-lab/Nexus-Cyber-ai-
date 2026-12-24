@@ -15,13 +15,12 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import sys
 import threading
 import webbrowser
-from pathlib import Path
 
 import uvicorn
 
+from core.proc import use_env_tools
 from webui.app import ROOT, create_app
 
 HOST = "127.0.0.1"
@@ -36,8 +35,7 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     # Relative paths in scope files (e.g. code_path) are relative to the repo.
     os.chdir(ROOT)
-    # Find semgrep in this Python's environment even if it was not activated.
-    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
+    use_env_tools()
 
     url = f"http://{HOST}:{args.port}"
     print(f"Nexus web UI: {url}  (Ctrl+C to stop)")

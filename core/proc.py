@@ -11,9 +11,19 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 from typing import List
 
 _IS_WINDOWS = os.name == "nt"
+
+
+def use_env_tools() -> None:
+    """Find semgrep in this Python's environment even if it was not activated."""
+    scripts = str(Path(sys.executable).parent)
+    path = os.environ.get("PATH", "")
+    if scripts not in path.split(os.pathsep):
+        os.environ["PATH"] = scripts + os.pathsep + path
 
 
 def run_tool(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:

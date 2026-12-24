@@ -41,6 +41,7 @@ import sys
 
 from core.history import ScanHistory, ScanRecord, utc_now
 from core.orchestrator import Orchestrator
+from core.proc import use_env_tools
 from core.scope import Scope, ScopeError
 from core.suppressions import SuppressionStore
 from modules.analysis import AnalysisLayer
@@ -146,6 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    use_env_tools()
     # Some titles are Arabic, and a Windows console cannot always print them.
     sys.stdout.reconfigure(errors="replace")
 

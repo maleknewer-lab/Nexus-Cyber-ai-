@@ -107,3 +107,23 @@ def test_manual_tests_do_not_count_as_detected():
     todo.tags = ["manual-test"]
     result = scoring.score([todo], GROUND_TRUTH, ["sast"])
     assert result.detected == [] and result.total_open == 0
+
+
+def test_precision_counts_reviewed_findings_only():
+    def at(check, severity=Severity.HIGH, status=FindingStatus.OPEN, **evidence):
+        location = f"C:\\x\\target-src\\routes\\{check}.ts:3"
+        return Finding(title="x", severity=severity, owasp_category=OwaspCategory.A03_INJECTION, target="t",
+                       source_module="sast", status=status, location=location, evidence={"check_id": check, **evidence})
+
+    reviewed = {"findings": [
+        {"check": "a", "place": "routes/a.ts:3", "verdict": "vulnerability"},
+        {"check": "b", "place": "GET /b", "verdict": "hardening"},
+        {"check": "c", "place": "routes/c.ts:3", "verdict": "false_alarm"},
+        {"check": "d", "place": "routes/d.ts:3", "verdict": "false_alarm"}]}
+    result = scoring.precision(
+        [at("a"), at("b", route="GET /b"), at("c"), at("d", status=FindingStatus.FALSE_POSITIVE),
+         at("e"), at("f", severity=Severity.INFO)], reviewed, r"C:\x\target-src")
+    assert (result.vulnerability, result.hardening, result.false_alarm) == (1, 1, 1)
+    assert result.not_reviewed == ["e routes/e.ts:3"]
+    assert result.rate == 2 / 3
+    assert scoring.precision([], reviewed, "x").rate is None

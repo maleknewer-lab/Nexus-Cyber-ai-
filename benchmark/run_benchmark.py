@@ -76,6 +76,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Nexus framework benchmark (Juice Shop).")
     parser.add_argument("--scope", default=str(HERE / "scope.benchmark.yaml"))
     parser.add_argument("--ground-truth", default=str(HERE / "ground_truth.yaml"))
+    parser.add_argument("--reviewed", default=str(HERE / "reviewed_findings.yaml"),
+                        help="Verdicts on single findings, for the precision.")
     parser.add_argument("--target", default="juice-shop")
     parser.add_argument("--modules", default=",".join(ALL_MODULES),
                         help="Comma-separated modules to run (default: all = "
@@ -104,12 +106,16 @@ def main(argv=None) -> int:
 
     result = scoring.score(findings, ground_truth, active)
     print(scoring.format_report(result))
+    reviewed = yaml.safe_load(Path(args.reviewed).read_text(encoding="utf-8"))
+    precision = scoring.precision(findings, reviewed, scope.authorize(args.target).code_path or "")
+    print(scoring.format_precision(precision))
 
     if args.report:
         out = Path(args.report)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps({
             "result": result.as_dict(),
+            "precision": precision.as_dict(),
             "findings": [f.to_dict() for f in findings],
         }, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nJSON report written to {out}")

@@ -8,6 +8,7 @@ modified, cross-tool merging, and graceful degradation.
 
 import json
 import subprocess
+from pathlib import Path
 
 from core.finding import OwaspCategory, Severity
 from core.scope import Scope
@@ -141,6 +142,11 @@ def test_module_run_with_mocked_tools(monkeypatch, tmp_path):
     assert all(f.source_module == "sca" for f in findings)
 
 
+def plain(cmd):
+    """The command without the folder and ending that Windows needs: npm for C:\\...\\npm.CMD."""
+    return [Path(cmd[0]).stem, *cmd[1:]]
+
+
 def test_npm_audit_never_touches_checkout(monkeypatch, tmp_path):
     src = tmp_path / "src"
     src.mkdir()
@@ -149,6 +155,7 @@ def test_npm_audit_never_touches_checkout(monkeypatch, tmp_path):
     calls = []
 
     def fake_run(cmd, cwd=None, **kw):
+        cmd = plain(cmd)
         calls.append((cmd[:2], str(cwd)))
         if cmd[:2] == ["npm", "install"]:
             assert "--ignore-scripts" in cmd and "--package-lock-only" in cmd
@@ -168,7 +175,7 @@ def test_existing_lockfile_skips_generation(monkeypatch, tmp_path):
     (tmp_path / "package.json").write_text("{}")
     (tmp_path / "package-lock.json").write_text("{}")
     calls = []
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(cmd[:2])
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(plain(cmd)[:2])
                         or subprocess.CompletedProcess(cmd, 0, '{"vulnerabilities": {}}', ""))
     ScaModule()._run_npm_audit(tmp_path)
     assert calls == [["npm", "audit"]]

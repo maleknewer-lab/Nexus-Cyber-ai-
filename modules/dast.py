@@ -7,7 +7,7 @@ the unified :class:`~core.finding.Finding` schema:
 * **OWASP ZAP** — the official packaged scans (``zap-baseline.py`` for passive,
   ``zap-full-scan.py`` for active) write a JSON report (``-J``). ZAP is run from
   a local install if its scripts are on ``PATH``, otherwise from the official
-  Docker image with host networking.
+  Docker image (see ``_container_url`` for how it reaches an app on localhost).
 * **nuclei** — template scanner, run with ``-jsonl`` (one JSON object per line).
   Interactsh (external out-of-band callbacks) is disabled and ``dos`` templates
   are excluded.
@@ -34,10 +34,13 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlsplit
+
+import requests
 
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 from core.module_base import Module
@@ -48,6 +51,12 @@ from core.scope import Scope, Target, TargetType
 _ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
 _ZAP_BASELINE = "zap-baseline.py"
 _ZAP_FULL = "zap-full-scan.py"
+
+# Docker Desktop (Windows, macOS) runs containers in a VM, where "localhost" is the
+# container itself unless host networking was switched on; this name is the computer.
+_DOCKER_DESKTOP = sys.platform in ("win32", "darwin")
+_DOCKER_HOST = "host.docker.internal"
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 # ZAP riskcode -> Severity. (ZAP has no "critical".)
 _ZAP_RISK = {"0": Severity.INFO, "1": Severity.LOW, "2": Severity.MEDIUM, "3": Severity.HIGH}
@@ -84,6 +93,15 @@ def _affected(instance: Dict[str, Any]) -> str:
     path = urlsplit(str(instance.get("uri", ""))).path or "/"
     return " ".join(p for p in (str(instance.get("method") or ""), path,
                                 str(instance.get("param") or "")) if p)
+
+
+def _container_url(base_url: str) -> str:
+    """The address of ``base_url`` as a Docker Desktop container sees it."""
+    parts = urlsplit(base_url)
+    if parts.hostname not in _LOOPBACK:
+        return base_url
+    port = f":{parts.port}" if parts.port else ""
+    return parts._replace(netloc=_DOCKER_HOST + port).geturl()
 
 
 def _in_scope(scope: Scope, target: Target, url: str) -> bool:
@@ -262,10 +280,28 @@ class DastModule(Module):
             # A ScopeError here propagates and aborts the run (safety stop).
             scope.authorize(target.name, base_url)
             if "zap" in tools:
-                findings.extend(self._zap(target, scope, base_url))
+                findings.extend(self._zap(target, scope, base_url) + self._stopped(target, base_url, "zap"))
             if "nuclei" in tools:
-                findings.extend(self._nuclei(target, scope, base_url))
+                findings.extend(self._nuclei(target, scope, base_url) + self._stopped(target, base_url, "nuclei"))
         return findings
+
+    def _stopped(self, target: Target, base_url: str, tool: str) -> List[Finding]:
+        """A target that went down during the scan was only checked in part."""
+        if self._answers(base_url):
+            return []
+        return [self._info(
+            target, f"Target does not answer after the {tool} scan",
+            f"{base_url} gives no answer after {tool} ran. The scan is incomplete, so few or no results do "
+            "not mean that the target is safe. Start the target again and lower the request rate.",
+            base_url, tool=tool)]
+
+    # Isolated so tests can monkeypatch it without a running target.
+    def _answers(self, base_url: str) -> bool:
+        try:
+            requests.get(base_url, timeout=15, verify=False, allow_redirects=False, stream=True).close()
+        except requests.RequestException:
+            return False
+        return True
 
     # ---- ZAP ----------------------------------------------------------
 
@@ -297,8 +333,12 @@ class DastModule(Module):
             return [script] + args
         if shutil.which("docker"):
             image = self.options.get("zap_docker_image", _ZAP_IMAGE)
+            network = ["--network", "host"]
+            if _DOCKER_DESKTOP:
+                network = []
+                args[1] = _container_url(base_url)
             return [
-                "docker", "run", "--rm", "--network", "host",
+                "docker", "run", "--rm", *network,
                 "-v", f"{workdir}:/zap/wrk:rw", image, script,
             ] + args
         raise FileNotFoundError(
@@ -319,7 +359,13 @@ class DastModule(Module):
             # ZAP exits non-zero when it finds warnings/failures; read the report regardless.
             for candidate in (workdir / report, Path("/zap/wrk") / report):
                 if candidate.is_file():
-                    return json.loads(candidate.read_text(encoding="utf-8"))
+                    text = candidate.read_text(encoding="utf-8")
+                    if _container_url(base_url) in cmd:
+                        # Back to the address in scope.yaml, or every result is dropped.
+                        host = urlsplit(base_url).netloc.rpartition("@")[2]
+                        seen = urlsplit(_container_url(base_url)).netloc
+                        text = text.replace(seen, host)
+                    return json.loads(text)
             raise RuntimeError(
                 f"ZAP produced no report (exit {proc.returncode}): "
                 f"{(proc.stderr or proc.stdout).strip()[-500:]}"
@@ -346,7 +392,12 @@ class DastModule(Module):
             "nuclei", "-u", base_url, "-jsonl", "-silent",
             "-no-interactsh",            # no external OAST callbacks
             "-disable-update-check",
-            "-etags", "dos",             # never run denial-of-service templates
+            # No denial of service, and none that ask other services on the internet
+            # (profiles on websites, leaked keys and logins) instead of the target.
+            "-etags", "dos,osint,token-spray,creds-stuffing",
+            # A few templates call an outside address. Their errors would make nuclei
+            # drop the target and end with no results, which looks like a clean scan.
+            "-no-mhe",
             "-rate-limit", str(int(self.options.get("nuclei_rate_limit", 50))),
         ]
         for tpl in _as_list(self.options.get("nuclei_templates")):

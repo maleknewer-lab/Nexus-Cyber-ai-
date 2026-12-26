@@ -26,7 +26,11 @@ Juice Shop implements the full OWASP Top 10. We score at **OWASP-category
 granularity**: for each expected category that the *active modules can detect*,
 did the framework surface at least one non-suppressed finding?
 
-- **Detection rate (recall)** = detected ÷ detectable-by-active-modules.
+- **Detection rate (recall)** = detected ÷ detectable-by-active-modules. It counts
+  categories: one right finding is enough for a category.
+- **Precision** = right findings ÷ reviewed findings, from the verdicts in
+  `reviewed_findings.yaml` (static modules). New findings show up as "not reviewed"
+  until somebody reads the code and adds a verdict.
 - **Suppressed (FP)** = findings the analysis layer marked `false_positive`.
 - **Unexpected open** = open findings outside the expected set (review these).
 
@@ -69,8 +73,8 @@ python benchmark/run_benchmark.py --modules sast,sca \
 
 DAST needs **nuclei** on `PATH` and **OWASP ZAP**: either its packaged scan
 scripts on `PATH`, or Docker (ZAP then runs from `ghcr.io/zaproxy/zaproxy:stable`
-with `--network host`, which reaches `127.0.0.1:3000` on Linux; on Docker
-Desktop for Mac/Windows enable host networking in settings, or install ZAP locally).
+with `--network host` on Linux; Docker Desktop for Mac/Windows reaches
+`127.0.0.1:3000` through `host.docker.internal`).
 
 ```bash
 docker compose -f benchmark/docker-compose.yml up -d     # target at 127.0.0.1:3000

@@ -298,7 +298,12 @@ class SastModule(Module):
         # semgrep exits non-zero when findings exist; parse stdout regardless.
         if not proc.stdout.strip():
             raise RuntimeError(proc.stderr.strip() or "semgrep produced no output")
-        return json.loads(proc.stdout)
+        try:
+            return json.loads(proc.stdout)
+        except ValueError as exc:
+            # A crashed semgrep can print something else; its reason is on stderr.
+            reason = (proc.stderr.strip() or proc.stdout.strip())[-500:]
+            raise RuntimeError(f"semgrep exited {proc.returncode}: {reason}") from exc
 
     def _info(self, target: Target, title: str, description: str, location=None, tool=None) -> Finding:
         return Finding(

@@ -237,6 +237,7 @@ def test_no_urls_skips():
 
 
 def test_zap_command_prefers_local_then_docker(monkeypatch, tmp_path):
+    monkeypatch.setattr(dast_mod, "_DOCKER_DESKTOP", False)
     module = DastModule()
     monkeypatch.setattr(dast_mod.shutil, "which",
                         lambda n: "/x/" + n if n == "zap-baseline.py" else None)
@@ -249,10 +250,42 @@ def test_zap_command_prefers_local_then_docker(monkeypatch, tmp_path):
     assert "--network" in cmd and "host" in cmd
 
 
+def test_zap_on_docker_desktop_reaches_localhost_and_maps_results_back(monkeypatch):
+    monkeypatch.setattr(dast_mod, "_DOCKER_DESKTOP", True)
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/docker" if n == "docker" else None)
+
+    def docker(cmd, cwd, **kwargs):
+        assert "--network" not in cmd
+        url = cmd[cmd.index("-t") + 1]
+        assert url == "http://host.docker.internal:3000"
+        report = json.dumps(ZAP_REPORT).replace("http://127.0.0.1:3000", url)
+        (cwd / "zap-report.json").write_text(report, encoding="utf-8")
+
+    monkeypatch.setattr(dast_mod, "run_tool", docker)
+    assert DastModule()._run_zap("http://127.0.0.1:3000", False) == ZAP_REPORT
+
+
+def test_only_loopback_urls_are_rewritten_for_docker_desktop():
+    assert dast_mod._container_url("http://localhost:80/a?b=1") == "http://host.docker.internal:80/a?b=1"
+    assert dast_mod._container_url("https://staging.example.com/a") == "https://staging.example.com/a"
+
+
+def test_target_that_went_down_is_not_a_clean_scan(monkeypatch):
+    scope = make_scope()
+    module = DastModule({"tools": ["nuclei"]})
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/" + n)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: [])
+    assert module.run(scope.targets["app"], scope) == []
+    monkeypatch.setattr(module, "_answers", lambda url: False)
+    finding, = module.run(scope.targets["app"], scope)
+    assert "does not answer" in finding.title and "tool:nuclei" in finding.tags
+
+
 def test_nuclei_command_is_safe_by_default():
     cmd = DastModule()._nuclei_command("http://127.0.0.1:3000")
     assert "-no-interactsh" in cmd
-    assert cmd[cmd.index("-etags") + 1] == "dos"
+    assert set(cmd[cmd.index("-etags") + 1].split(",")) == {"dos", "osint", "token-spray", "creds-stuffing"}
+    assert "-no-mhe" in cmd  # or errors of single templates end the scan with no results
     assert cmd[cmd.index("-u") + 1] == "http://127.0.0.1:3000"
 
 

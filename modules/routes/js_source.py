@@ -144,7 +144,7 @@ _IMPORTS = (
 )
 _REEXPORT = re.compile(r"\bexport\s*(?:\*|\{([^}]*)\})\s*from\s*['\"]([^'\"\n]+)['\"]")
 _IDENT = re.compile(r"[\w$]+(?:\.[\w$]+)*")
-_CALLED = re.compile(r"(?<![\w$.])([\w$]+(?:\.[\w$]+)*)\s*(?:<[^()<>]*>)?\(")
+CALLED = re.compile(r"(?<![\w$.])([\w$]+(?:\.[\w$]+)*)\s*(?:<[^()<>]*>)?\(")
 _PARSES = re.compile(r"\.(?:safe)?(?:parse|validate)(?:Async|Sync)?$", re.IGNORECASE)
 _SCHEMA = re.compile(r"(?<![\w$.])[\w$]*[sS]chema\b(?!\s*[.:])")
 _KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "await", "async", "super", "typeof"}
@@ -286,7 +286,7 @@ class SourceFile:
             seen.add((f.rel, code))
             out.append(Snippet(f.rel, f.line(max(f.text.find(code), 0)), code))
             if depth < _TRACE_DEPTH:
-                names = _CALLED.findall(mask(code)[0])
+                names = CALLED.findall(mask(code)[0])
                 # Body.parse(input), validate(transferSchema): the schema holds the checks.
                 schemas = [n.rsplit(".", 1)[0] for n in names if _PARSES.search(n)] + _SCHEMA.findall(code)
                 known = [n for n in names if f._knows(n)] + schemas

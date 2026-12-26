@@ -51,7 +51,8 @@ base, custom rules and assisted authorization testing from the roadmap:
   authorized `urls`. Every base URL is re-authorized before a scan and any
   result on an out-of-scope URL is dropped. **Passive by default**: ZAP's
   active scan runs only with `--dast-active` *and* `allow_active_scan: true` on
-  the target. nuclei runs with interactsh disabled and `dos` templates excluded.
+  the target. nuclei runs with interactsh disabled and without `dos` templates or those that query
+  other services instead of the target (`osint`, `token-spray`, `creds-stuffing`).
 - **CWE → OWASP mapping** (`core/owasp_map.py`) shared by DAST/SCA.
 - **Local web UI** (`webui/`, `nexus_web.py`) — runs the same pipeline from the
   browser: pick targets and modules, follow progress, browse and export findings.
@@ -122,8 +123,8 @@ Optional tools; whatever is missing is listed above the results as not scanned:
 | DAST   | [nuclei](https://github.com/projectdiscovery/nuclei) on `PATH`; Docker Desktop for ZAP |
 | Recon  | [nmap](https://nmap.org/download.html), for `network` targets only |
 
-For ZAP to reach an app on `localhost`, Docker Desktop 4.34+ must have
-**Settings → Resources → Network → Enable host networking** switched on.
+ZAP runs inside Docker Desktop and reaches an app on `localhost` through
+`host.docker.internal`; no Docker setting has to be changed.
 
 ### Linux / macOS
 

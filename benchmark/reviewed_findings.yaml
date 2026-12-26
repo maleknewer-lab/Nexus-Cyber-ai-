@@ -1,0 +1,117 @@
+# Verdicts on the findings of the static modules in Juice Shop v17.1.1.
+#
+# ground_truth.yaml says which categories must be found (recall). This file says
+# whether a single finding is right, which gives the precision. Each verdict comes
+# from reading the code at that place; nothing was attacked to reach it.
+#
+#   vulnerability  the reported weakness is there, in code that runs
+#   hardening      the statement is right, but it is advice rather than a weakness
+#   false_alarm    wrong, or about code that never runs
+#
+# A finding is identified by its check and its place ("file:line", or the route).
+# Findings that are not listed count as "not reviewed", never as right or wrong.
+
+findings:
+  - {check: "yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag", place: ".github/workflows/codeql-analysis.yml:23", verdict: hardening}
+  - {check: "yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag", place: ".github/workflows/codeql-analysis.yml:31", verdict: hardening}
+  - {check: "yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag", place: ".github/workflows/codeql-analysis.yml:33", verdict: hardening}
+  - {check: "package_managers.npm.npm-missing-minimum-release-age.npm-missing-minimum-release-age", place: ".npmrc:1", verdict: hardening}
+  - {check: "authz-missing-auth", place: "GET /rest/admin/application-configuration", verdict: vulnerability}
+  - {check: "authz-missing-auth", place: "GET /rest/admin/application-version", verdict: vulnerability}
+  - {check: "authz-idor", place: "GET /rest/basket/:id", verdict: vulnerability}
+  - {check: "authz-missing-auth", place: "GET /rest/track-order/:id", verdict: vulnerability}
+  - {check: "authz-missing-auth", place: "GET /rest/user/security-question", verdict: false_alarm, why: "public by design"}
+  - {check: "nexus-weak-hash", place: "Gruntfile.js:77", verdict: false_alarm, why: "checksum of a build file"}
+  - {check: "authz-missing-auth", place: "POST /api/Feedbacks", verdict: false_alarm, why: "public by design"}
+  - {check: "authz-missing-auth", place: "POST /file-upload", verdict: vulnerability}
+  - {check: "finance-atomicity", place: "POST /rest/basket/:id/checkout", verdict: vulnerability}
+  - {check: "finance-idempotency", place: "POST /rest/basket/:id/checkout", verdict: vulnerability}
+  - {check: "finance-ledger", place: "POST /rest/basket/:id/checkout", verdict: hardening}
+  - {check: "finance-atomicity", place: "POST /rest/deluxe-membership", verdict: vulnerability}
+  - {check: "finance-idempotency", place: "POST /rest/deluxe-membership", verdict: vulnerability}
+  - {check: "finance-ledger", place: "POST /rest/deluxe-membership", verdict: hardening}
+  - {check: "authz-missing-auth", place: "POST /rest/web3/walletExploitAddress", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "finance-atomicity", place: "POST /rest/web3/walletExploitAddress", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "finance-idempotency", place: "POST /rest/web3/walletExploitAddress", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "POST /rest/web3/walletNFTVerify", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "finance-atomicity", place: "POST /rest/web3/walletNFTVerify", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "finance-idempotency", place: "POST /rest/web3/walletNFTVerify", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "POST /snippets/fixes", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "POST /snippets/verdict", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-idor", place: "PUT /api/BasketItems/:id", verdict: vulnerability}
+  - {check: "authz-idor", place: "PUT /rest/basket/:id/coupon/:coupon", verdict: vulnerability}
+  - {check: "authz-missing-auth", place: "PUT /rest/continue-code-findIt/apply/:continueCode", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "PUT /rest/continue-code-fixIt/apply/:continueCode", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "PUT /rest/continue-code/apply/:continueCode", verdict: false_alarm, why: "part of the challenge game, no user data"}
+  - {check: "authz-missing-auth", place: "PUT /rest/products/:id/reviews", verdict: vulnerability}
+  - {check: "finance-idempotency", place: "PUT /rest/wallet/balance", verdict: vulnerability}
+  - {check: "finance-ledger", place: "PUT /rest/wallet/balance", verdict: hardening}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/accessLogDisclosureChallenge_1_correct.ts:17", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/accessLogDisclosureChallenge_2.ts:21", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/accessLogDisclosureChallenge_3.ts:20", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/accessLogDisclosureChallenge_4.ts:20", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "data/static/codefixes/dbSchemaChallenge_1.ts:5", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-sql-injection", place: "data/static/codefixes/dbSchemaChallenge_1.ts:5", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "data/static/codefixes/dbSchemaChallenge_3.ts:11", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-sql-injection", place: "data/static/codefixes/dbSchemaChallenge_3.ts:11", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/directoryListingChallenge_1_correct.ts:16", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/directoryListingChallenge_2.ts:20", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/directoryListingChallenge_3.ts:19", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-hardcoded-signing-secret", place: "data/static/codefixes/directoryListingChallenge_4.ts:21", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "data/static/codefixes/unionSqlInjectionChallenge_1.ts:6", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-sql-injection", place: "data/static/codefixes/unionSqlInjectionChallenge_1.ts:6", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "data/static/codefixes/unionSqlInjectionChallenge_3.ts:10", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "nexus-sql-injection", place: "data/static/codefixes/unionSqlInjectionChallenge_3.ts:10", verdict: false_alarm, why: "sample answer of a coding challenge, never runs"}
+  - {check: "package_managers.npm.npm-missing-minimum-release-age.npm-missing-minimum-release-age", place: "frontend/.npmrc:1", verdict: hardening}
+  - {check: "nexus-money-as-float", place: "frontend/src/app/order-completion/order-completion.component.ts:39", verdict: false_alarm, why: "display only"}
+  - {check: "nexus-money-as-float", place: "frontend/src/app/order-completion/order-completion.component.ts:40", verdict: false_alarm, why: "display only"}
+  - {check: "nexus-money-as-float", place: "frontend/src/app/payment/payment.component.ts:83", verdict: false_alarm, why: "display only"}
+  - {check: "nexus-money-as-float", place: "frontend/src/app/wallet/wallet.component.ts:24", verdict: false_alarm, why: "display only"}
+  - {check: "nexus-hardcoded-signing-secret", place: "lib/insecurity.ts:152", verdict: vulnerability}
+  - {check: "nexus-cookie-without-protection", place: "lib/insecurity.ts:195", verdict: vulnerability}
+  - {check: "nexus-embedded-provider-key", place: "lib/insecurity.ts:23", verdict: vulnerability}
+  - {check: "nexus-weak-hash", place: "lib/insecurity.ts:43", verdict: vulnerability}
+  - {check: "nexus-hardcoded-signing-secret", place: "lib/insecurity.ts:44", verdict: vulnerability}
+  - {check: "nexus-insecure-random", place: "lib/insecurity.ts:55", verdict: false_alarm, why: "closes the route for everyone on purpose"}
+  - {check: "javascript.jsonwebtoken.security.jwt-hardcode.hardcoded-jwt-secret", place: "lib/insecurity.ts:56", verdict: vulnerability}
+  - {check: "nexus-hardcoded-signing-secret", place: "lib/insecurity.ts:56", verdict: vulnerability}
+  - {check: "nexus-money-as-float", place: "models/delivery.ts:36", verdict: hardening}
+  - {check: "nexus-money-as-float", place: "models/delivery.ts:37", verdict: hardening}
+  - {check: "nexus-jwt-decoded-not-verified", place: "routes/authenticatedUsers.ts:20", verdict: false_alarm, why: "token comes from the server's own list"}
+  - {check: "javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal", place: "routes/dataErasure.ts:69", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-res-sendfile.express-res-sendfile", place: "routes/fileServer.ts:33", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal", place: "routes/keyServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "javascript.express.security.audit.express-res-sendfile.express-res-sendfile", place: "routes/keyServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "nexus-nosql-injection", place: "routes/likeProductReviews.ts:18", verdict: vulnerability}
+  - {check: "nexus-nosql-injection", place: "routes/likeProductReviews.ts:31", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal", place: "routes/logfileServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "javascript.express.security.audit.express-res-sendfile.express-res-sendfile", place: "routes/logfileServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "routes/login.ts:36", verdict: vulnerability}
+  - {check: "nexus-sql-injection", place: "routes/login.ts:36", verdict: vulnerability}
+  - {check: "nexus-money-as-float", place: "routes/order.ts:109", verdict: hardening}
+  - {check: "javascript.express.security.audit.express-ssrf.express-ssrf", place: "routes/profileImageUrlUpload.ts:23", verdict: vulnerability}
+  - {check: "nexus-ssrf", place: "routes/profileImageUrlUpload.ts:23", verdict: vulnerability}
+  - {check: "nexus-path-traversal", place: "routes/profileImageUrlUpload.ts:31", verdict: false_alarm, why: "file name is the user's own id plus a fixed list of extensions"}
+  - {check: "javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal", place: "routes/quarantineServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "javascript.express.security.audit.express-res-sendfile.express-res-sendfile", place: "routes/quarantineServer.ts:14", verdict: false_alarm, why: "rejects '/' first"}
+  - {check: "javascript.express.security.audit.express-open-redirect.express-open-redirect", place: "routes/redirect.ts:19", verdict: vulnerability}
+  - {check: "javascript.sequelize.security.audit.sequelize-injection-express.express-sequelize-injection", place: "routes/search.ts:23", verdict: vulnerability}
+  - {check: "nexus-sql-injection", place: "routes/search.ts:23", verdict: vulnerability}
+  - {check: "nexus-nosql-where", place: "routes/showProductReviews.ts:34", verdict: vulnerability}
+  - {check: "nexus-nosql-where", place: "routes/trackOrder.ts:17", verdict: vulnerability}
+  - {check: "nexus-cookie-without-protection", place: "routes/updateUserProfile.ts:32", verdict: vulnerability}
+  - {check: "javascript.express.security.express-insecure-template-usage.express-insecure-template-usage", place: "routes/userProfile.ts:56", verdict: vulnerability}
+  - {check: "nexus-jwt-decoded-not-verified", place: "routes/verify.ts:114", verdict: false_alarm, why: "detects a solved challenge, grants nothing"}
+  - {check: "nexus-client-controlled-role", place: "routes/verify.ts:55", verdict: false_alarm, why: "detects a solved challenge, grants nothing"}
+  - {check: "nexus-path-traversal", place: "routes/vulnCodeFixes.ts:80", verdict: false_alarm, why: "only reads *.info.yml"}
+  - {check: "nexus-unsafe-deserialization", place: "routes/vulnCodeFixes.ts:80", verdict: false_alarm, why: "YAML file ships with the application"}
+  - {check: "nexus-path-traversal", place: "routes/vulnCodeSnippet.ts:94", verdict: false_alarm, why: "only reads *.info.yml"}
+  - {check: "nexus-unsafe-deserialization", place: "routes/vulnCodeSnippet.ts:94", verdict: false_alarm, why: "YAML file ships with the application"}
+  - {check: "nexus-cors-wildcard", place: "server.ts:174", verdict: vulnerability}
+  - {check: "nexus-cors-wildcard", place: "server.ts:175", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-check-directory-listing.express-check-directory-listing", place: "server.ts:260", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-check-directory-listing.express-check-directory-listing", place: "server.ts:264", verdict: false_alarm, why: "public by design"}
+  - {check: "javascript.express.security.audit.express-check-directory-listing.express-check-directory-listing", place: "server.ts:268", verdict: vulnerability}
+  - {check: "javascript.express.security.audit.express-check-directory-listing.express-check-directory-listing", place: "server.ts:272", verdict: vulnerability}
+  - {check: "nexus-hardcoded-signing-secret", place: "server.ts:280", verdict: vulnerability}
+  - {check: "nexus-unsafe-deserialization", place: "server.ts:59", verdict: false_alarm, why: "YAML file ships with the application"}

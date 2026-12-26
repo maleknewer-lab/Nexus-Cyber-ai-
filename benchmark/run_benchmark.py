@@ -38,6 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from core.orchestrator import Orchestrator          # noqa: E402
+from core.proc import use_env_tools                # noqa: E402
 from core.scope import Scope                         # noqa: E402
 from modules.analysis import AnalysisLayer           # noqa: E402
 from modules.authz import AuthzModule                # noqa: E402
@@ -75,6 +76,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Nexus framework benchmark (Juice Shop).")
     parser.add_argument("--scope", default=str(HERE / "scope.benchmark.yaml"))
     parser.add_argument("--ground-truth", default=str(HERE / "ground_truth.yaml"))
+    parser.add_argument("--reviewed", default=str(HERE / "reviewed_findings.yaml"),
+                        help="Verdicts on single findings, for the precision.")
     parser.add_argument("--target", default="juice-shop")
     parser.add_argument("--modules", default=",".join(ALL_MODULES),
                         help="Comma-separated modules to run (default: all = "
@@ -89,6 +92,7 @@ def main(argv=None) -> int:
                              "(those need semgrep.dev and are skipped without it).")
     parser.add_argument("--report", help="Write the JSON benchmark result here.")
     args = parser.parse_args(argv)
+    use_env_tools()
 
     scope = Scope.from_file(args.scope)
     ground_truth = yaml.safe_load(Path(args.ground_truth).read_text(encoding="utf-8"))
@@ -102,12 +106,16 @@ def main(argv=None) -> int:
 
     result = scoring.score(findings, ground_truth, active)
     print(scoring.format_report(result))
+    reviewed = yaml.safe_load(Path(args.reviewed).read_text(encoding="utf-8"))
+    precision = scoring.precision(findings, reviewed, scope.authorize(args.target).code_path or "")
+    print(scoring.format_precision(precision))
 
     if args.report:
         out = Path(args.report)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps({
             "result": result.as_dict(),
+            "precision": precision.as_dict(),
             "findings": [f.to_dict() for f in findings],
         }, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nJSON report written to {out}")

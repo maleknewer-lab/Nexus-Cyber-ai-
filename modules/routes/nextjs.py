@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
 from modules.routes.base import Call, Facts, Route, RouteMap, RouteReader, Snippet
-from modules.routes.js_source import EXTENSIONS, SKIP_DIRS, Project, SourceFile, close, split
+from modules.routes.js_source import CALLED, EXTENSIONS, SKIP_DIRS, Project, SourceFile, close, mask, split
 
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 _ROUTE_FILE = re.compile(r"^route\.[cm]?[jt]sx?$")
@@ -151,6 +151,11 @@ _LOGIN_GUARD = re.compile(rf"\bif\s*\(\s*!\s*{_WHO}(?:\s*\|\|\s*!\s*{_WHO})*\s*\
                           re.IGNORECASE)
 _ROLE_GUARD = re.compile(r"\bif\s*\([^;{}]*(?:\brole|\.role|is_?admin|permission|\bcan[A-Z(])", re.IGNORECASE)
 _VALUE = r"(?:await\s+)?"
+_ASKS_WHO = re.compile(r"\b(?:auth|(?:get_?)?(?:server_?)?(?:session|(?:current_?)?user|jwt))\s*\(|\bcookies\s*\(|\bjwt\w*\.", re.IGNORECASE)
+_LOGIN_WORD = re.compile(r"auth(?!or(?!i))|session|user|login|logged|admin|role|permission", re.IGNORECASE)
+# What stands before a call that may be skipped: if (x) await requireUser(); x && requireUser(); x ? a : requireUser()
+_SKIPPABLE = re.compile(r"(?:\bif\s*\([^;{}]*\)|\belse|&&|\|\||\?\??|:)\s*(?:await\s+|return\s+)*$")
+_GUARD_DEPTH = 4
 
 
 def _step(f: SourceFile, name: str, guarded: bool) -> Call:
@@ -159,6 +164,38 @@ def _step(f: SourceFile, name: str, guarded: bool) -> Call:
     stops = bool(_REFUSES.search(body)) if body else bool(_STOPS.match(last))
     role = stops and bool(_ROLE_NAME.search(last) or _ROLE_GUARD.search(body))
     return Call(name + "()", body, checks_login=stops or guarded, checks_role=role)
+
+
+def _called_always(code: str) -> List[str]:
+    """Functions that ``code``, the source of one function, calls on every run, as far as can be seen."""
+    plain, out = mask(code)[0], []
+    for m in CALLED.finditer(plain):
+        before = plain[:m.start()]
+        if before.count("{") - before.count("}") <= 1 and not _SKIPPABLE.search(before):
+            out.append(m.group(1))
+    return list(dict.fromkeys(out))
+
+
+def _guard(f: SourceFile, name: str, depth: int = _GUARD_DEPTH) -> Optional[Call]:
+    """
+    ``name`` as a login check, if its code stops a visitor without a login, itself
+    or in a function it always calls: ``load(form)`` that starts with ``requireUser()``.
+    """
+    owner, body = f.locate(name)
+    last = name.rsplit(".", 1)[-1]
+    if not body:
+        known = _STOPS.match(last) and _LOGIN_WORD.search(last)
+        return Call(name + "()", checks_login=True, checks_role=bool(_ROLE_NAME.search(last))) if known else None
+    refuses = bool(_REFUSES.search(body))
+    role = refuses and bool(_ROLE_GUARD.search(body))
+    login = refuses and bool(_LOGIN_GUARD.search(body)) and bool(_ASKS_WHO.search(body))
+    # A try block may swallow the refusal of what it calls.
+    if depth and not re.search(r"\bcatch\b", body):
+        for inner in _called_always(body):
+            found = _guard(owner, inner, depth - 1) if inner != name and owner._knows(inner) else None
+            if found:
+                login, role = True, role or bool(found.checks_role)
+    return Call(name + "()", body, checks_login=True, checks_role=role) if login else None
 
 
 def _route(f: SourceFile, method: str, path: str, pos: int, text: str, body: str,
@@ -174,6 +211,11 @@ def _route(f: SourceFile, method: str, path: str, pos: int, text: str, body: str
         names.insert(0, wrapper.group(1))
     guarded = bool(_LOGIN_GUARD.search(body))
     steps = [_step(f, name, guarded) for name in names]
+    # Checks that sit deeper: context(form) -> requirePath() -> requireUser().
+    seen = {s.name for s in steps if s.checks_login and s.checks_role}
+    deeper = [_guard(f, name) for name in _called_always(body) if name not in seen and name != path and f._knows(name)]
+    replaced = {c.name: c for c in deeper if c}
+    steps = [replaced.pop(s.name, s) for s in steps] + list(replaced.values())
     role = bool(_ROLE_GUARD.search(body) and _REFUSES.search(body))
     handler = Call("handler", body, checks_login=role or bool(_NO_LOGIN.search(body)), checks_role=role)
     return Route(method, path, f.rel, f.line(pos), [s for s in steps if s.checks_login or s.checks_role], handler,
@@ -207,16 +249,24 @@ def _facts(path: str, body: str, helpers: Sequence[str], arguments: Sequence[str
     raw = {a for a in arguments if not _ID.search(a)}
     checked: Set[str] = set()
     fields: Set[str] = set(arguments)
-    for _, _, pattern, value in declared:
+    for _, end, pattern, value in declared:
         names = set(_names(pattern))
+        literal = value.startswith("{")
+        if literal:
+            value = _literal(body, end)  # often over several lines
         is_input = re.search(r"\breq(?:uest)?\.(?:json|formData)\s*\(|\breq(?:uest)?\.body\b|\breq(?:uest)?\.query\b", value)
         origin = is_input or any(re.search(rf"(?<![\w$.]){re.escape(v)}\b", value) for v in raw | checked)
         if not origin or re.search(r"\b(?:create|find|update|insert|delete|select|query|fetch)\w*\s*\(", value):
             continue
         if pattern.startswith("{") and names != {"data"}:
             fields |= names
+        elif literal and not any(
+                re.search(rf"\.\.\.\s*{re.escape(v)}\b", value) for v in raw | {"req.body"}):
+            checked |= names  # { ...checkedFields, active }: only known names get in
         elif re.search(r"parse|valid|pick", value, re.IGNORECASE):
             checked |= names
+        elif not is_input and not any(re.search(rf"(?<![\w$.]){re.escape(v)}\b", value) for v in raw):
+            checked |= names  # made from checked values only
         else:
             raw |= names
     for name in raw | checked:
@@ -233,6 +283,10 @@ def _facts(path: str, body: str, helpers: Sequence[str], arguments: Sequence[str
         rf"\b(?:data|set|\$set|values)\s*:\s*(?:{whole})\s*[,}})]|\.\.\.(?:{whole})\s*[,}})]|"
         rf"\.(?:create|insert|update|upsert|set|values)\w*\(\s*(?:[^(){{}},]+,\s*)?(?:{whole})\s*[,)]", body))
     return Facts(ids=ids, fields=fields, uses_identity=identity, saves_whole_input=saves)
+
+
+def _literal(body: str, start: int) -> str:
+    return body[start:close(mask(body)[0], start) + 1]
 
 
 _ID = re.compile(r"^(?:id|_id|uuid|slug)$|(?:Id|_id|ID|Uuid)$")

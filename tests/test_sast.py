@@ -6,6 +6,10 @@ onto the unified Finding schema (severity, OWASP category, location) and that
 the module degrades gracefully with no code_path.
 """
 
+import subprocess
+
+import pytest
+
 from core.finding import OwaspCategory, Severity
 from core.scope import Scope
 from modules.sast import SastModule, parse_semgrep_json
@@ -172,3 +176,10 @@ def test_own_rule_ids_do_not_depend_on_the_install_folder():
     # The vaguer rule gives way where both report the same line.
     assert [f.evidence["check_id"] for f in findings] == [
         "nexus-sql-injection", "nexus-sql-string-building", "javascript.lang.security.audit.x"]
+
+
+def test_crashed_semgrep_reports_its_own_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("modules.sast.run_tool", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 2, stdout="not json", stderr="semgrep-core exited with code 1"))
+    with pytest.raises(RuntimeError, match="semgrep-core exited with code 1"):
+        SastModule()._semgrep(tmp_path, ["rules"])

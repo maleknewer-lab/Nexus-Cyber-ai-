@@ -33,7 +33,7 @@ _AUTH_NAME = re.compile(
     r"auth(?!or(?!i))|log(?:ged)?_?in|signed_?in|jwt|passport|token|protect|(?<!frame)guard|current_?user|"
     r"(?:require|verify|ensure|check)_?(?:user|session)|deny|forbid", _I)
 _NOT_AUTH_NAME = re.compile(r"csrf|captcha|limit|upload|parser", _I)
-_READS = re.compile(r"(?:get|fetch|list|find|load|search|read|count|has|is)(?![a-z])")
+_READS = re.compile(r"(?:get|fetch|list|find|load|look_?up|search|read|count|has|is)(?![a-z])")
 _ROLE_NAME = re.compile(
     r"admin|role|permi(?:t|ssion)|authorize(?!d)|(?:^|\.)can(?=[A-Z(]|$)|\bacl\b|rbac|ability|policy|owner|staff|"
     r"superuser|restrict|deny", _I)

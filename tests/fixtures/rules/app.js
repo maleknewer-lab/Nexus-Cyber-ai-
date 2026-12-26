@@ -95,6 +95,10 @@ const dbPassword = 'Tr0ub4dor-3';
 // ok: nexus-hardcoded-secret
 const apiKey = process.env.API_KEY;
 // ok: nexus-hardcoded-secret
+const secretKey = 'SHOP_SECRET_KEY';
+// ruleid: nexus-hardcoded-secret
+const adminPassword = 'WINTER_2024_X';
+// ok: nexus-hardcoded-secret
 const passwordLabel = 'Please enter it';
 // ok: nexus-hardcoded-secret
 const password = 'your-password-here';

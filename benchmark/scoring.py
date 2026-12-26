@@ -15,16 +15,74 @@ Scores a framework run against the ground-truth OWASP categories:
   plus a per-module tally, so each phase's contribution is visible
   (e.g. how much DAST and SCA added over SAST alone).
 
+* **precision** — of the findings somebody has judged (``reviewed_findings.yaml``),
+  how many are right. Recall alone rewards a scanner that reports everything.
+
 Kept separate from the runner so it is unit-testable without a live target.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Sequence, Set
+from typing import Dict, List, Optional, Sequence, Set
 
-from core.finding import Finding, FindingStatus
+from core.finding import Finding, FindingStatus, Severity
 from modules.authz import MANUAL_TEST_TAG
+
+
+@dataclass
+class Precision:
+    """Verdicts on the open findings above "info" (those are notes and tests to do by hand)."""
+
+    vulnerability: int = 0
+    hardening: int = 0  # right, but advice rather than a weakness
+    false_alarm: int = 0
+    not_reviewed: List[str] = field(default_factory=list)
+
+    @property
+    def reviewed(self) -> int:
+        return self.vulnerability + self.hardening + self.false_alarm
+
+    @property
+    def rate(self) -> Optional[float]:
+        """Share of the reviewed findings that are right; None if none was reviewed."""
+        return (self.vulnerability + self.hardening) / self.reviewed if self.reviewed else None
+
+    def as_dict(self) -> Dict:
+        return {"vulnerability": self.vulnerability, "hardening": self.hardening, "false_alarm": self.false_alarm,
+                "precision": None if self.rate is None else round(self.rate, 3),
+                "not_reviewed": self.not_reviewed}
+
+
+def place_of(finding: Finding, code_path: str) -> str:
+    """Where a finding is, the same on every computer: the route, or ``file:line`` below ``code_path``."""
+    if finding.evidence.get("route"):
+        return finding.evidence["route"]
+    place, root = (finding.location or "").replace("\\", "/"), code_path.replace("\\", "/").rstrip("/") + "/"
+    return place.split(root, 1)[-1]
+
+
+def precision(findings: Sequence[Finding], reviewed: Dict, code_path: str) -> Precision:
+    verdicts = {(r["check"], r["place"]): r["verdict"] for r in reviewed.get("findings", [])}
+    out = Precision()
+    for f in findings:
+        if f.status == FindingStatus.FALSE_POSITIVE or f.severity == Severity.INFO:
+            continue
+        key = (f.evidence.get("check_id") or f.title, place_of(f, code_path))
+        verdict = verdicts.get(key)
+        if verdict is None:
+            out.not_reviewed.append(" ".join(key))
+        else:
+            setattr(out, verdict, getattr(out, verdict) + 1)
+    return out
+
+
+def format_precision(p: Precision) -> str:
+    if p.rate is None:
+        return "Precision             : not known, no finding was reviewed"
+    return (f"Precision             : {p.rate:.0%} ({p.vulnerability + p.hardening}/{p.reviewed} reviewed findings are right: "
+            f"{p.vulnerability} weaknesses, {p.hardening} hardening advice; {p.false_alarm} false alarms)\n"
+            f"Not reviewed          : {len(p.not_reviewed)}")
 
 
 @dataclass

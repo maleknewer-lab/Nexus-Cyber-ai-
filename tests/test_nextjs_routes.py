@@ -246,3 +246,77 @@ def test_other_frameworks_are_named_as_gaps(project, files, expected):
     if expected:
         gap, = run(path)
         assert expected[0] in gap.description and "diagnostic" in gap.tags
+
+
+# ---- checks behind helpers -------------------------------------------------
+
+HELPERS = {
+    "package.json": APP["package.json"], "tsconfig.json": APP["tsconfig.json"],
+    "src/lib/auth.ts": APP["src/lib/auth.ts"], "src/lib/guards.ts": APP["src/lib/guards.ts"],
+    "src/lib/office.ts": "import { requireAdmin } from '@/lib/guards';\nexport function requireOffice() { return requireAdmin(); }",
+    "src/lib/env.ts": "export function requireEnv(n: string) { if (!process.env[n]) throw new Error(n); return process.env[n]; }",
+}
+
+
+@pytest.mark.parametrize("code, expected", [
+    # The check is in a function of the file, or behind two more.
+    ("async function load(fd) { const me = await requireUser(); return { me }; }\n"
+     "export async function cancelBooking(fd: FormData) { const { me } = await load(fd); await db.booking.delete({}); }", False),
+    ("async function context(fd) { const me = await requireOffice(); return { me }; }\n"
+     "export async function cancelBooking(fd: FormData) { await context(fd); await db.booking.delete({}); }", False),
+    # The action hands its work to a function that checks.
+    ("async function keep(run) { try { await run(); } catch (e) { throw e; } }\n"
+     "async function work(fd) { await requireUser(); await db.booking.delete({}); }\n"
+     "export async function cancelBooking(fd: FormData) { return keep(() => work(fd)); }", False),
+    # Asks who it is, and lets everyone through.
+    ("async function load(fd) { const me = await getUser(); return { me }; }\n"
+     "export async function cancelBooking(fd: FormData) { await load(fd); await db.booking.delete({}); }", True),
+    # The check only runs sometimes, or its refusal is swallowed.
+    ("async function load(fd) { if (fd.get('x')) await requireUser(); return 1; }\n"
+     "export async function cancelBooking(fd: FormData) { await load(fd); await db.booking.delete({}); }", True),
+    ("async function load(fd) { if (fd.get('x')) { await requireUser(); } return 1; }\n"
+     "export async function cancelBooking(fd: FormData) { await load(fd); await db.booking.delete({}); }", True),
+    ("async function load(fd) { try { await requireUser(); } catch { } return 1; }\n"
+     "export async function cancelBooking(fd: FormData) { await load(fd); await db.booking.delete({}); }", True),
+    # Refuses for another reason than a missing login.
+    ("async function load(fd) { const key = requireEnv('KEY'); if (!key) throw new Error('x'); return key; }\n"
+     "export async function cancelBooking(fd: FormData) { await load(fd); await db.booking.delete({}); }", True),
+])
+def test_checks_behind_helpers(project, code, expected):
+    head = ("'use server';\nimport { requireUser, getUser } from '@/lib/guards';\nimport { requireOffice } from '@/lib/office';\n"
+            "import { requireEnv } from '@/lib/env';\n")
+    found = severities(run(project({**HELPERS, "src/app/actions.ts": head + code})))
+    assert ("authz-missing-auth" in found.get("ACTION cancelBooking", {})) is expected
+
+
+def test_actions_that_need_no_login(project):
+    found = severities(run(project({**HELPERS, "src/app/staff/actions.ts": """
+'use server';
+import { signOut } from '@/lib/auth';
+export async function switchUser() { await signOut({ redirectTo: '/login' }); }
+export async function setPasswordWithToken(fd: FormData) { await db.user.update({ where: { token: fd.get('token') } }); }
+export async function lookupFlight(number: string) { return api(number); }
+export async function closeAccount(id: string) { await db.user.delete({ where: { id } }); await signOut(); }
+export async function setPassword(id: string, password: string) { await db.user.update({ where: { id }, data: { password } }); }
+"""})))
+    assert {name for name, checks in found.items() if "authz-missing-auth" in checks} == {
+        "ACTION lookupFlight", "ACTION closeAccount", "ACTION setPassword"}  # in a staff file, reading needs a login too
+
+
+@pytest.mark.parametrize("literal, expected", [("{ ...f, active }", False), ("{ ...input, active }", True),
+                                               ("{\n    active,\n    ...input,\n  }", True)])
+def test_object_built_from_checked_fields(project, literal, expected):
+    found = severities(run(project({**HELPERS, "src/app/actions.ts": f"""
+'use server';
+import {{ requireUser }} from '@/lib/guards';
+export async function updateAccount(input: Input) {{
+  const me = await requireUser();
+  const f = parseFields(input);
+  const active = input.active === 'on';
+  const next = {literal};
+  await db.user.update({{ where: {{ id: me.id }}, data: next }});
+  const changes = difference(next);
+  await log({{ ...changes }});
+}}
+"""})))
+    assert ("authz-role-field" in found.get("ACTION updateAccount", {})) is expected

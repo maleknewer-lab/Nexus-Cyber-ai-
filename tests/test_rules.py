@@ -2,7 +2,7 @@
 The bundled semgrep rules against annotated samples (tests/fixtures/rules).
 
 Runs the real semgrep, with local rules only. A comment ``ruleid: X`` means that
-rule X must report the next line, ``ok: X`` that it must not.
+rule X must report the next line (``X, Y`` for two), ``ok: X`` that it must not.
 """
 
 import json
@@ -21,7 +21,7 @@ from modules.sast import BUNDLED, SastModule
 ROOT = Path(__file__).resolve().parent
 RULES = [rule for path in sorted((ROOT.parent / "rules" / "nodejs").glob("*.yml"))
          for rule in yaml.safe_load(path.read_text(encoding="utf-8"))["rules"]]
-NOTE = re.compile(r"\s*(?://|--) (ruleid|ok): (\S+)")
+NOTE = re.compile(r"\s*(?://|--) (ruleid|ok): ([\w-]+(?:, [\w-]+)*)")
 
 needs_semgrep = pytest.mark.skipif(shutil.which("semgrep") is None, reason="semgrep is not installed")
 
@@ -48,7 +48,7 @@ def test_rules_report_exactly_the_marked_lines(scan):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             note = NOTE.match(line)
             if note and note.group(1) == "ruleid":
-                expected.add((path.name, number + 1, note.group(2)))
+                expected |= {(path.name, number + 1, rule) for rule in note.group(2).split(", ")}
     # Also covers the "ok" lines: anything not marked is a wrong report.
     assert found == expected
 
@@ -61,8 +61,9 @@ def test_secret_values_stay_out_of_the_findings(scan):
 
 
 def test_every_rule_has_samples_and_is_explained():
-    notes = [NOTE.match(line).groups() for path in (ROOT / "fixtures" / "rules").iterdir()
-             for line in path.read_text(encoding="utf-8").splitlines() if NOTE.match(line)]
+    notes = [(note.group(1), rule) for path in (ROOT / "fixtures" / "rules").iterdir()
+             for line in path.read_text(encoding="utf-8").splitlines() if (note := NOTE.match(line))
+             for rule in note.group(2).split(", ")]
     ids = {rule["id"] for rule in RULES}
     assert len(ids) == len(RULES) and all(i.startswith("nexus-") for i in ids)
     assert {rule for _, rule in notes} <= ids

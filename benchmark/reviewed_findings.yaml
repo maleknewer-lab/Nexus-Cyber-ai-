@@ -115,3 +115,38 @@ findings:
   - {check: "javascript.express.security.audit.express-check-directory-listing.express-check-directory-listing", place: "server.ts:272", verdict: vulnerability}
   - {check: "nexus-hardcoded-signing-secret", place: "server.ts:280", verdict: vulnerability}
   - {check: "nexus-unsafe-deserialization", place: "server.ts:59", verdict: false_alarm, why: "YAML file ships with the application"}
+  - {check: "nexus-code-injection", place: "routes/b2bOrder.ts:22", verdict: vulnerability}
+  - {check: "nexus-current-password-optional", place: "routes/changePassword.ts:28", verdict: vulnerability}
+  - {check: "nexus-template-options-from-request", place: "routes/dataErasure.ts:72", verdict: vulnerability}
+  - {check: "nexus-template-options-from-request", place: "routes/dataErasure.ts:87", verdict: hardening}
+  - {check: "nexus-zip-slip", place: "routes/fileUpload.ts:42", verdict: vulnerability}
+  - {check: "nexus-xml-external-entities", place: "routes/fileUpload.ts:80", verdict: vulnerability}
+  - {check: "nexus-nosql-injection", place: "routes/likeProductReviews.ts:25", verdict: vulnerability}
+  - {check: "nexus-nosql-injection", place: "routes/likeProductReviews.ts:42", verdict: vulnerability}
+  - {check: "nexus-nosql-injection", place: "routes/updateProductReviews.ts:18", verdict: vulnerability}
+  - {check: "nexus-record-chosen-by-client", place: "routes/updateProductReviews.ts:17", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/about/about.component.ts:84", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/administration/administration.component.ts:49", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/administration/administration.component.ts:64", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/data-export/data-export.component.ts:45", verdict: false_alarm, why: "picture drawn by the server"}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/last-login-ip/last-login-ip.component.ts:36", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/score-board/score-board.component.ts:71", verdict: false_alarm, why: "text ships with the application"}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/search-result/search-result.component.ts:125", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/search-result/search-result.component.ts:151", verdict: vulnerability}
+  - {check: "nexus-xss-angular-trust", place: "frontend/src/app/track-result/track-result.component.ts:41", verdict: vulnerability}
+  - {check: "nexus-jwt-algorithm-not-fixed", place: "lib/insecurity.ts:54", verdict: vulnerability}
+  - {check: "nexus-url-checked-by-substring", place: "lib/insecurity.ts:138", verdict: vulnerability}
+  - {check: "nexus-password-without-rules", place: "models/user.ts:77", verdict: vulnerability}
+  - {check: "nexus-eval-variable", place: "routes/captcha.ts:23", verdict: false_alarm, why: "sum of numbers the server picked"}
+  - {check: "nexus-eval-variable", place: "routes/userProfile.ts:36", verdict: vulnerability}
+  - {check: "nexus-password-in-url", place: "routes/changePassword.ts:16", verdict: vulnerability}
+  - {check: "nexus-password-in-url", place: "routes/changePassword.ts:17", verdict: vulnerability}
+  - {check: "nexus-security-question-reset", place: "routes/resetPassword.ts:38", verdict: vulnerability}
+  - {check: "nexus-directory-listing", place: "server.ts:260", verdict: vulnerability}
+  - {check: "nexus-directory-listing", place: "server.ts:268", verdict: vulnerability}
+  - {check: "nexus-directory-listing", place: "server.ts:272", verdict: vulnerability}
+  - {check: "nexus-rate-limit-by-client-header", place: "server.ts:330", verdict: vulnerability}
+  - {check: "nexus-commented-out-check", place: "server.ts:353", verdict: vulnerability}
+  - {check: "nexus-generated-api-all-fields", place: "server.ts:478", verdict: vulnerability}
+  - {check: "nexus-error-details-to-client", place: "server.ts:648", verdict: vulnerability}
+  - {check: "authz-missing-auth", place: "GET /metrics", verdict: vulnerability}

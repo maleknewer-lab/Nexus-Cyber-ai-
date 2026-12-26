@@ -364,3 +364,21 @@ def test_shown_in_the_html_report(project):
     page = html_report.render(ScanView(record))
     assert CHECKS["finance-race"].steps[0] in page and "lib/wallet.ts:6" in page
     assert "خريطة المسارات المالية" in page and "POST /api/v2/transfer" in page
+
+
+def test_a_money_word_in_the_path_is_not_enough(project):
+    code = """
+const app = require('express')();
+app.post('/wallet/connect', (req, res) => {
+  if (seen.has(req.body.address)) seen.delete(req.body.address);
+  Game.update({ solved: true }, { where: { key: 'x' } });
+  Log.create({ text: 'x' });
+  res.end();
+});
+app.post('/wallet/close', (req, res) => {
+  Wallet.update({ open: false }, { where: { id: 1 } });
+  res.end();
+});
+"""
+    found = by_route([f for f in run(project({"app.js": code})) if f.evidence.get("route")])
+    assert set(found) == {"POST /wallet/close"}

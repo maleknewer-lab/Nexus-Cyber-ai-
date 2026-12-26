@@ -41,9 +41,17 @@ rules:
       cwe: ["CWE-347"]
       owasp: ["A07:2021 - Identification and Authentication Failures"]
       confidence: LOW
-    pattern-either:
-      - pattern: jwt.decode(...)
-      - pattern: jsonwebtoken.decode(...)
+    patterns:
+      - pattern-either:
+          - pattern: jwt.decode($TOKEN, ...)
+          - pattern: jsonwebtoken.decode($TOKEN, ...)
+      # complete: true is for the header, to find the key for the check that follows.
+      - pattern-not: "$JWT.decode($TOKEN, {..., complete: true, ...})"
+      # Read first, used only in the callback of the check of the same token.
+      - pattern-not-inside: |
+          const $D = <... $JWT.decode($TOKEN, ...) ...>;
+          ...
+          $JWT.verify($TOKEN, $KEY, ..., ($ERR, ...) => { ... });
 
   - id: nexus-mass-assignment
     languages: [javascript, typescript]
@@ -84,3 +92,160 @@ rules:
                   - pattern: $M.findByIdAndUpdate($ID, $BODY, ...)
       # Hash functions also have update().
       - pattern-not: $H.createHash(...).update(...)
+
+  - id: nexus-generated-api-all-fields
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Mass assignment: this library creates an API that writes every column of the
+      model, so a client can set fields such as role. Limit the writable fields.
+    metadata:
+      cwe: ["CWE-915"]
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern: "$LIB.resource({..., model: $MODEL, ...})"
+      - metavariable-regex: { metavariable: $LIB, regex: '^(finale|epilogue)$' }
+
+  - id: nexus-commented-out-check
+    languages: [regex]
+    severity: WARNING
+    message: >-
+      A login or role check of a route is commented out. Whoever turned it off may
+      have forgotten it: the route is open unless another check covers it.
+    metadata:
+      cwe: ["CWE-862"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    paths:
+      include: ["*.js", "*.ts", "*.mjs", "*.cjs"]
+    # The check stands alone in the comment. A whole route that was removed has a handler after it.
+    pattern-regex: '(?m)^[ \t]*//+[ \t]*(?:app|server|\w*[rR]outer)\.(?:use|all|get|post|put|patch|delete)\([^\n,]+,[ \t]*(?:[\w$]+\.)*(?:(?:is|require|ensure|check|verify|must)_?(?:be_?)?(?:Auth\w*|LoggedIn|Login|SignedIn|User|Admin|Role\w*)|authenticate\w*|authorize\w*|protect)(?:\([^\n()]*\))?[ \t]*\)'
+
+  - id: nexus-record-chosen-by-client
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The request says which record is changed and what is written, and the filter does
+      not ask whose record it is. Any user can change the records of others. Add the
+      current user to the filter.
+    metadata:
+      cwe: ["CWE-639"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: LOW
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: "$M.$WRITE($WHERE, {..., $set: $VALUES, ...}, ...)"
+              - metavariable-regex: { metavariable: $WRITE, regex: '^(update|updateOne|findOneAndUpdate)$' }
+          - pattern: "$M.update($VALUES, {..., where: $WHERE, ...})"
+          - pattern: "$M.update({..., where: $WHERE, ..., data: $VALUES, ...})"
+          - patterns:
+              - pattern: $M.findByIdAndUpdate($WHERE, $VALUES, ...)
+              - metavariable-regex: { metavariable: $WHERE, regex: '^req' }
+      # One condition only, taken from the request. An id in the path is authz-idor, which also knows the checks before the route.
+      - metavariable-regex: { metavariable: $WHERE, regex: '^(\{\s*\w+\s*:\s*)?(req|request|ctx\.request)\.(body|query)\.\w+(\s*,?\s*\})?$' }
+      - metavariable-regex: { metavariable: $VALUES, regex: '(?s).*\b(req|request)\.body\b' }
+      # if (post.author !== req.user.id) return ...
+      - pattern-not-inside: |
+          if (<... $WHO.user ...>) { ... }
+          ...
+      - pattern-not-inside: |
+          if (<... $WHO.user ...>) return ...;
+          ...
+
+  - id: nexus-current-password-optional
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The current password is only checked when it is sent. Leaving it out changes the
+      password without knowing the old one. Refuse the request when it is missing.
+    metadata:
+      cwe: ["CWE-620"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: if ($OLD && $HASH(...) !== $STORED) { ... }
+          - pattern: if ($OLD && $HASH(...) != $STORED) { ... }
+          - pattern: if ($OLD && !$COMPARE(...)) { ... }
+          - pattern: if ($OLD && !(await $COMPARE(...))) { ... }
+      - metavariable-regex: { metavariable: $OLD, regex: '(?i)^[\w.]*(current|old|previous|existing)_?pass(word|wd)?$' }
+
+  - id: nexus-password-in-url
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A password is read from the address. Addresses end up in server logs, in the
+      browser history and in the Referer header. Send it in the body of a POST request.
+    metadata:
+      cwe: ["CWE-598"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: const $NAME = $REQ.query.$FIELD
+          - pattern: let $NAME = $REQ.query.$FIELD
+          - patterns:
+              - pattern: const $NAME = query.$FIELD
+              - pattern-either:
+                  - pattern-inside: "({..., query, ...}, $RES, ...) => { ... }"
+                  - pattern-inside: "({..., query, ...}: $T, $RES: $U, ...) => { ... }"
+      - metavariable-regex: { metavariable: $NAME, regex: '(?i)^(?!repeat|confirm|again)\w*pass(word|wd|phrase)$' }
+
+  - id: nexus-security-question-reset
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The answer to a security question is enough to set a new password. Such answers
+      can be guessed or found online. Send a one-time link to the known address instead.
+    metadata:
+      cwe: ["CWE-640"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              if (<... $GIVEN === $RECORD.$ANSWER ...>) { ... }
+          - pattern-inside: |
+              if (<... $COMPARE(..., $RECORD.$ANSWER) ...>) { ... }
+      - metavariable-regex: { metavariable: $ANSWER, regex: '(?i)^(security_?|secret_?)?answer(_?hash)?$' }
+      - pattern: "$USER.$SAVE({..., password: $NEW, ...}, ...)"
+
+  - id: nexus-password-without-rules
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The model stores any password, also an empty or one-character one: nothing here
+      checks its length. Refuse short and common passwords on the server.
+    metadata:
+      cwe: ["CWE-521"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: LOW
+    patterns:
+      - pattern-inside: "{..., set ($PLAIN) { $...BODY }, ...}"
+      - pattern: this.setDataValue("$FIELD", <... $PLAIN ...>)
+      - metavariable-regex: { metavariable: $FIELD, regex: '(?i)^pass(word|wd)?(_?hash)?$' }
+      # Any condition or check in the setter counts as a rule.
+      - metavariable-regex: { metavariable: $...BODY, regex: '(?is)^(?!.*(valid|check|assert|ensure|policy|length|\bif\s*\()).*' }
+
+  - id: nexus-rate-limit-by-client-header
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The rate limit counts by a header the client sends. A new value for each request
+      gets around it, so passwords and codes can be guessed. Count by req.ip.
+    metadata:
+      cwe: ["CWE-307"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern-inside: "{..., keyGenerator: $FN, ...}"
+          - pattern-inside: "{..., keyGenerator (...) { ... }, ...}"
+      - pattern-either:
+          - pattern: $REQ.headers[$HEADER]
+          - pattern: headers[$HEADER]
+          - pattern: $REQ.get($HEADER)
+          - pattern: $REQ.header($HEADER)
+      - metavariable-regex: { metavariable: $HEADER, regex: '(?i)^["''](x-forwarded-for|x-real-ip|x-client-ip|true-client-ip|forwarded)["'']$' }

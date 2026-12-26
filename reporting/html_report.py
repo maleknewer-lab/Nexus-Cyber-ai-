@@ -48,6 +48,7 @@ _EVIDENCE_AR = {
     "extracted": "ما استُخرج", "headers": "الترويسات", "status_code": "رمز الاستجابة",
     "port": "المنفذ", "protocol": "البروتوكول", "service": "الخدمة", "product": "المنتج",
     "disallow": "المسارات", "affected": "كل المواضع المتأثرة", "matcher": "المطابقة", "type": "النوع",
+    "also_reported_by": "رصدتها أيضاً القواعد", "checked_before": "تحقق ظاهر قبلها",
     "route": "المسار", "routes": "المسارات", "handler": "دالة المسار", "seen_in": "الموضع في الكود", "middleware": "خطوات التحقق قبله",
 }
 # Bookkeeping, or already shown elsewhere on the finding.

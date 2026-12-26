@@ -16,6 +16,8 @@ getting better.
 | `fetch_target_source.sh` | Clones the Juice Shop **source** (for SAST) into `target-src/`. |
 | `scope.benchmark.yaml` | Scope entry for the local target (`authorized: true`). |
 | `ground_truth.yaml` | Known OWASP categories in Juice Shop + which module type can detect each. |
+| `reviewed_findings.yaml` | A verdict for every static finding: right or false alarm. |
+| `known_weaknesses.yaml` | Weaknesses with their exact place, to count which ones are found. |
 | `rules/nodejs-basic.yml` | Small **offline** Node.js semgrep ruleset (for environments without `semgrep.dev`). |
 | `run_benchmark.py` | Runs the framework (`--modules recon,sast,sca,dast`) and scores it against the ground truth. |
 | `scoring.py` | Pure scoring logic (unit-tested). |
@@ -31,6 +33,12 @@ did the framework surface at least one non-suppressed finding?
 - **Precision** = right findings ÷ reviewed findings, from the verdicts in
   `reviewed_findings.yaml` (static modules). New findings show up as "not reviewed"
   until somebody reads the code and adds a verdict.
+- **Recall per weakness** = weaknesses in `known_weaknesses.yaml` that a finding points at,
+  at the right place and for the right reason (CWE). `tagged` is the complete list of
+  places the authors of Juice Shop marked in the code, `other` was collected by reading
+  the code behind further challenges.
+- **Right, but gone** = findings judged right in `reviewed_findings.yaml` that this run no
+  longer reports. It appears only when there are some: fewer false alarms must not cost these.
 - **Suppressed (FP)** = findings the analysis layer marked `false_positive`.
 - **Unexpected open** = open findings outside the expected set (review these).
 
@@ -151,5 +159,49 @@ A01, A05 and A07 are now also scored against static modules, so the rate is not
 comparable with the earlier ones. The rules were adjusted while looking at this
 source, so expect a lower rate on other code. Manual tests (info) do not count as
 detected.
+
+## Per-finding baseline (static: SAST + AUTHZ + FINANCE)
+
+Bundled rules only (no semgrep.dev), before and after the change that added
+`known_weaknesses.yaml`:
+
+| | before | after |
+|---|---|---|
+| Precision | 47% (36/76) | 84% (68/81) |
+| Right findings lost | | 0 |
+| Recall, tagged | 16% (5/31) | 74% (23/31) |
+| Recall, other | 24% (9/38) | 58% (22/38) |
+
+Eight of the 31 tagged weaknesses are out of reach for a scan of Node.js source: three are
+in smart contracts, five are hidden pages or an outdated list entry.
+
+**These numbers flatter the scanner.** The rules were written while looking at this source,
+so expect less on other code. As a check on code the rules were not written for, open
+findings of the same scan on published packages:
+
+| | before | after |
+|---|---|---|
+| ghost 5.59.0, `core/server` | 117 | 34 |
+| nodebb 1.4.0, `src` | 20 | 13 |
+| express-gateway 1.16.11 | 30 | 30 |
+
+Most of the drop comes from login checks kept as a list in another file. These findings have
+no verdicts, so they show less noise, not a precision. A few fixes were made after looking
+at the first results there.
+
+What was wrong with the 40 false alarms, and what became of them:
+
+| Kind | Before | Left |
+|---|---|---|
+| Code samples that never run | 12 | 0 |
+| Routes of the challenge game, without user data | 11 | 7 |
+| Data that is fixed or checked before its use (YAML files, file names, tokens) | 7 | 1 |
+| Amounts that are only displayed | 4 | 0 |
+| Public on purpose | 2 | 1 |
+| Harmless use of weak functions (build checksum, closing a route) | 2 | 0 |
+| Code that only watches for solved challenges | 2 | 1 |
+
+Three new ones came with the new rules. Still missed: mostly business logic (negative
+quantities, unpaid membership, reused captcha), CSRF and data shown to the wrong user.
 
 This file is the yardstick — update the baseline block as each phase lands.

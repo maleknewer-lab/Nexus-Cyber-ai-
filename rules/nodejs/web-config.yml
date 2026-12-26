@@ -144,3 +144,50 @@ rules:
     pattern-either:
       - pattern: "({..., rejectUnauthorized: false, ...})"
       - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = $V
+
+  - id: nexus-jwt-algorithm-not-fixed
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      express-jwt is not told which algorithm to accept. Old versions then take the one
+      named in the token, also "none", so logins can be forged. Set algorithms.
+    metadata:
+      cwe: ["CWE-347"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: "expressJwt({..., secret: $KEY, ...})"
+          - pattern: "expressjwt({..., secret: $KEY, ...})"
+      - pattern-not: "$F({..., algorithms: $A, ...})"
+      - pattern-not: "expressJwt({..., secret: <... Math.random() ...>, ...})"
+
+  - id: nexus-error-details-to-client
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The errorhandler package sends stack traces to the browser. It is made for
+      development only; use it behind a check of NODE_ENV.
+    metadata:
+      cwe: ["CWE-209"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: MEDIUM
+    patterns:
+      - pattern: $APP.use(errorhandler(...))
+      - pattern-not-inside: if (<... process.env.NODE_ENV ...>) { ... }
+      - pattern-not-inside: if (<... $APP.get('env') ...>) { ... }
+
+  - id: nexus-xml-external-entities
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      XXE: the XML parser replaces external entities, so an uploaded document can read
+      files of the server or call internal services. Leave noent off.
+    metadata:
+      cwe: ["CWE-611"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: HIGH
+    paths:
+      include: ["*.js", "*.ts", "*.mjs", "*.cjs"]
+    # As text, because the call may itself be in a string that is run in a sandbox.
+    pattern-regex: 'parseXml(?:String|Async)?\([^\n;]*\bnoent\s*:\s*true'

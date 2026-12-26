@@ -1,0 +1,84 @@
+# Redirects to an address the client names.
+rules:
+  - id: nexus-open-redirect
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Open redirect: the request says where the browser goes next, so a link to this
+      site can lead to a forged login page. Allow own paths or known addresses only.
+    metadata:
+      cwe: ["CWE-601"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.nextUrl.searchParams
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
+      - patterns:
+          - pattern: $FORM.get(...)
+          - metavariable-regex: { metavariable: $FORM, regex: '(?i)^(form_?data|search_?params)$' }
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: encodeURIComponent(...)
+      # The site is fixed; only path or query come from the request.
+      - pattern-regex: '`(?:https?://[^`$/]+)?/(?!/)[^`]+`'
+      - pattern-regex: '["''](?:https?://[^"''/]+)?/(?!/)[^"'']+["'']\s*\+[^;,\n]*'
+      # The place is looked up, or a function checks it. A check that is too weak is
+      # nexus-url-checked-by-substring.
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: { metavariable: $F, regex: '^(find|get|fetch|load|create)\w+$' }
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $LIST.includes($X)
+              - pattern: $LIST.has($X)
+              - pattern: $X.startsWith(...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $F($X, ...)
+                      - pattern: $O.$F($X, ...)
+                  - metavariable-regex: { metavariable: $F, regex: '(?i).*(allow|valid|safe|trust|permit|sanitize|check|white_?list|is_?(local|relative|internal|same)).*' }
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.redirect($URL)
+              - pattern: $RES.redirect($STATUS, $URL)
+              - pattern: redirect($URL, ...)
+              - pattern: $RES.location($URL)
+          - focus-metavariable: $URL
+
+  - id: nexus-url-checked-by-substring
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The allowed address may stand anywhere in the given one, so
+      https://evil.example/?x=https://good.example passes. Compare the whole address, or
+      the host from new URL().
+    metadata:
+      cwe: ["CWE-601"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $URL.includes($ALLOWED)
+          - pattern: $URL.indexOf($ALLOWED)
+      - metavariable-regex: { metavariable: $URL, regex: '(?i)^[\w.]*(url|uri|href|origin|redirect(_?to)?|return_?to|referr?er)$' }
+      - metavariable-regex: { metavariable: $ALLOWED, regex: '(?i)^([\w.]*(allowed|trusted|valid|permitted|white_?list)\w*|["'']https?://.+)$' }

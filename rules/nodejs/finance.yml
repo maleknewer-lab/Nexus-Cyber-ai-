@@ -76,6 +76,16 @@ rules:
       - patterns:
           - pattern: $REQ.body
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
       - patterns:
           - pattern-either:
               - pattern: $REQ.json()
@@ -114,6 +124,19 @@ rules:
       - patterns:
           - pattern: parseFloat($X)
           - metavariable-regex: { metavariable: $X, regex: '(?i).*(amount|balance|price)(_?\w{0,8})?$' }
+          # Code of the page only shows the amount.
+          - pattern-not-inside: |
+              import $ANY from '@angular/core';
+              ...
+          - pattern-not-inside: |
+              import {...} from '@angular/core';
+              ...
+          - pattern-not-inside: |
+              import {...} from 'vue';
+              ...
+          - pattern-not-inside: |
+              'use client';
+              ...
       # Sequelize
       - patterns:
           - pattern-either:

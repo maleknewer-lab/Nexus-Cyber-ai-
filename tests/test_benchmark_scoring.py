@@ -1,5 +1,9 @@
 """Benchmark scoring tests — pure, no live target."""
 
+from pathlib import Path
+
+import yaml
+
 from benchmark import scoring
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 
@@ -127,3 +131,47 @@ def test_precision_counts_reviewed_findings_only():
     assert result.not_reviewed == ["e routes/e.ts:3"]
     assert result.rate == 2 / 3
     assert scoring.precision([], reviewed, "x").rate is None
+
+
+def _at(check, place, cwe=(), **evidence):
+    return Finding(title="x", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION, target="t",
+                   source_module="sast", location=f"/x/src/{place}", tags=[f"CWE-{n}" for n in cwe],
+                   evidence={"check_id": check, **evidence})
+
+
+def test_recall_needs_the_right_place_and_the_right_reason():
+    known = [{"id": "sqli", "cwe": [89], "places": ["a.js:3-5"]},
+             {"id": "idor", "cwe": [639], "places": ["b.js:9", "GET /b/:id"]},
+             {"id": "xss", "cwe": [79], "places": ["c.js:1"]},
+             {"id": "contract", "cwe": [841], "places": ["d.sol:1"], "out_of_reach": "not Node.js"}]
+    found = [_at("sql", "a.js:5", [89]), _at("owner", "b.js:1", [639], route="GET /b/:id"),
+             _at("hash", "c.js:1", [328]), _at("html", "c.js:2", [79])]
+    result = scoring.recall(found, known, "/x/src")
+    assert set(result.found) == {"sqli", "idor"}
+    assert result.missed == ["xss", "contract"] and result.out_of_reach == ["contract"]
+    assert result.rate == 2 / 4
+    assert "2/3 of those the source can show" in scoring.format_recall("tagged", result)
+    suppressed = _at("sql", "a.js:5", [89])
+    suppressed.status = FindingStatus.FALSE_POSITIVE
+    assert scoring.recall([suppressed], known, "/x/src").rate == 0
+
+
+def test_right_findings_that_disappear_are_named():
+    reviewed = {"findings": [
+        {"check": "nexus-a", "place": "a.js:1", "verdict": "vulnerability"},
+        {"check": "nexus-b", "place": "b.js:1", "verdict": "vulnerability"},
+        {"check": "nexus-c", "place": "c.js:1", "verdict": "false_alarm"},
+        {"check": "registry.rule", "place": "d.js:1", "verdict": "vulnerability"}]}
+    merged = _at("nexus-new", "a.js:1", also_reported_by=["nexus-a"])
+    assert scoring.lost([merged], reviewed, "/x/src") == ["nexus-b b.js:1"]
+    assert scoring.precision([merged], reviewed, "/x/src").vulnerability == 1
+
+
+def test_shipped_lists_are_consistent():
+    folder = Path(__file__).resolve().parent.parent / "benchmark"
+    known = yaml.safe_load((folder / "known_weaknesses.yaml").read_text(encoding="utf-8"))
+    ids = [w["id"] for group in known.values() for w in group]
+    assert len(known["tagged"]) == 31 and len(ids) == len(set(ids))
+    reviewed = yaml.safe_load((folder / "reviewed_findings.yaml").read_text(encoding="utf-8"))["findings"]
+    assert len(reviewed) == len({(r["check"], r["place"]) for r in reviewed})
+    assert {r["verdict"] for r in reviewed} == {"vulnerability", "hardening", "false_alarm"}

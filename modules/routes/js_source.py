@@ -199,17 +199,30 @@ class SourceFile:
         bodies = [self.definition(name) for name in dict.fromkeys(_IDENT.findall(code))]
         return Call(text, "\n".join(b for b in bodies if b))
 
-    def calls(self, span: Tuple[int, int]) -> List[Call]:
+    def calls(self, span: Tuple[int, int], hops: int = 2) -> List[Call]:
         """Like :meth:`call`, with ``[a, b]`` and names of such arrays taken apart."""
         text = self.text[span[0]:span[1]]
         if text.startswith("["):
             return [c for item in split(self.code, span[0] + 1, span[1] - 1) for c in self.calls(item)]
+        joined = re.match(r"[\w$.]+?(?=\.concat\()", text)
+        if joined and hops and close(self.code, span[0] + joined.end() + 7) == span[1] - 1:
+            # middlewares.concat([authenticate, authorize])
+            parts = [(span[0], span[0] + joined.end()), *split(self.code, span[0] + joined.end() + 8, span[1] - 1)]
+            return [c for part in parts for c in self.calls(part, hops - 1)]
         if re.fullmatch(r"(?:\.\.\.)?[\w$]+", text):
             name = text.lstrip(".")
             array = re.search(rf"\b(?:const|let|var)\s+{re.escape(name)}\s*(?::[^=\n]+)?=\s*\[", self.code)
             if array:
                 inner = (array.end(), close(self.code, array.end() - 1))
                 return [self.call(item) for item in split(self.code, *inner)]
+        if hops and _IDENT.fullmatch(text) and "." in text:
+            # middleware.admin, in its file: module.exports.admin = [authenticate, authorize]
+            other, body = self.locate(text)
+            array = re.match(r"[\w$.\s]*(?::[^=\n]+)?=\s*\[", body)
+            if array:
+                start = other.text.find(body) + array.end()
+                items = split(other.code, start, close(other.code, start - 1))
+                return [c for item in items for c in other.calls(item, hops - 1)]
         return [self.call(span)]
 
     def definition(self, dotted: str, hops: int = 2) -> str:
@@ -219,7 +232,12 @@ class SourceFile:
     def locate(self, dotted: str, hops: int = 2) -> Tuple["SourceFile", str]:
         """Like :meth:`definition`, with the file it is in."""
         head, _, member = dotted.partition(".")
-        member = member.split(".")[0]
+        member, _, deeper = member.partition(".")
+        if deeper and deeper not in ("bind", "call", "apply"):
+            # auth.session.check: what "session" is says nothing about "check" unless it holds it.
+            where, found = self.locate(f"{head}.{member}", hops)
+            holds = re.search(rf"(?<![\w$.]){re.escape(deeper.split('.')[0])}\s*(?:[(:=,}}]|\.\s*bind)", found)
+            return (where, found) if holds else (self, "")
         if head == "this":
             head, member = member, ""
         instance = re.search(rf"\b{re.escape(head)}\s*(?::[^=\n]+)?=\s*new\s+([\w$]+)", self.code)

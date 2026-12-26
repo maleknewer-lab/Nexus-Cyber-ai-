@@ -170,7 +170,8 @@ def study(route: Route) -> Optional[Tuple[Money, Access, Set[str]]]:
     if not money.moves:
         words = words_of(route.path)[1] | {"topup" for part in route.path.split("/") if part.lower() == "top-up"}
         named = words & _MONEY or amounts and words & _MAYBE_MONEY
-        if not named or not (amounts or money.writes or not access.handler.body):
+        # Without an amount, the name alone says little: what it writes must be about money.
+        if not named or not (amounts or money.writes_money or not access.handler.body):
             return None
     return money, access, amounts
 

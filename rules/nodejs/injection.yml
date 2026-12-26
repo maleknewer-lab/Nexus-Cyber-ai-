@@ -21,6 +21,16 @@ rules:
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params|headers|cookies)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
       # Next.js: await request.json(), request.nextUrl, formData.get()
       - patterns:
           - pattern-either:
@@ -91,6 +101,16 @@ rules:
               - pattern: $REQ.body
               - pattern: $REQ.query
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
       # Next.js: await request.json(), request.nextUrl, formData.get()
       - patterns:
           - pattern-either:
@@ -131,10 +151,20 @@ rules:
               - pattern: $M.deleteOne($Q, ...)
               - pattern: $M.deleteMany($Q, ...)
               - pattern: $M.countDocuments($Q, ...)
+              # update() exists in many libraries; a Mongo operator makes it MongoDB.
+              - patterns:
+                  - pattern: $M.update($Q, $CHANGE, ...)
+                  - metavariable-regex: { metavariable: $CHANGE, regex: '(?s)^\{\s*["'']?\$[a-z]' }
           # Sequelize, TypeORM and Prisma filters, and Array.prototype.find.
           - pattern-not: "$M.$F({..., where: ..., ...}, ...)"
+          - pattern-not: "$M.$F({..., include: ..., ...}, ...)"
           - pattern-not: "$M.$F(($A) => ..., ...)"
           - pattern-not: "$M.$F(function (...) { ... }, ...)"
+          # if (typeof req.body.id !== 'string') { refuse }
+          - pattern-not-inside: |
+              if (typeof $V !== 'string') { ... }
+              ...
+              $M.$F(<... $V ...>, ...)
           - focus-metavariable: $Q
 
   - id: nexus-nosql-where
@@ -209,3 +239,40 @@ rules:
       - pattern: vm.runInThisContext(...)
       - pattern: vm.runInContext(...)
       - pattern: new vm.Script(...)
+
+  - id: nexus-eval-variable
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      eval() runs a variable as code. If any part of it was ever entered by a user,
+      also earlier and through the database, that user runs code on the server.
+    metadata:
+      cwe: ["CWE-95"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: eval($CODE)
+          - pattern: new Function(..., $CODE)
+      - pattern-not: eval("...")
+      - pattern-not: new Function(..., "...")
+      # Request data is nexus-code-injection.
+      - metavariable-regex: { metavariable: $CODE, regex: '^(?!(?:req|request|ctx)\.)' }
+
+  - id: nexus-template-options-from-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The whole request is passed to the template engine. Engines read their own
+      settings from there, such as "layout", so a client can read files or run code.
+      Pass the needed values by name.
+    metadata:
+      cwe: ["CWE-73"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $RES.render($VIEW, $REQ.$PART, ...)
+          - pattern: "$RES.render($VIEW, {..., ...$REQ.$PART, ...}, ...)"
+      - metavariable-regex: { metavariable: $REQ, regex: '^(req|request)$' }
+      - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params)$' }

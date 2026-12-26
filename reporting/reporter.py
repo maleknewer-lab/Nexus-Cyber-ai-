@@ -50,6 +50,8 @@ def summary(results: Dict[str, List[Finding]]) -> str:
         for f in sorted(findings, key=lambda x: x.severity.rank, reverse=True):
             loc = f" @ {f.location}" if f.location else ""
             flag = "" if f.status == FindingStatus.OPEN else f" ({f.status.value})"
+            if "dev-dependency" in f.tags:
+                flag += " (development only)"
             lines.append(f"    [{f.severity.value}] {f.title}{loc}{flag}")
     lines.append(f"\nTotal findings across all targets: {grand_total}")
     return "\n".join(lines)

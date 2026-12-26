@@ -479,8 +479,9 @@ function showFindings() {
     && (!owasp || f.owasp_category === owasp)
     && (!change || f.change === change)
     && (!query || [f.title, f.location, f.description, f.target, ...f.tags].join(" ").toLowerCase().includes(query)));
+  const isDev = f => f.tags.includes("dev-dependency");
   const rank = f => SEVERITIES.findIndex(s => s[0] === f.severity);
-  rows.sort((a, b) => isFP(a) - isFP(b) || rank(a) - rank(b));
+  rows.sort((a, b) => isFP(a) - isFP(b) || isDev(a) - isDev(b) || rank(a) - rank(b));
 
   $("findings").replaceChildren(...rows.map(findingRow));
   $("empty").hidden = rows.length > 0;
@@ -493,6 +494,7 @@ function findingRow(f) {
   const row = el("tr", {},
     el("td", { className: `sev sev-${f.severity}`, textContent: SEV_LABEL[f.severity] }),
     el("td", {}, button, f.status === "false_positive" ? el("div", { className: "muted", textContent: "إيجابية كاذبة" }) : null,
+      f.tags.includes("dev-dependency") ? el("div", { className: "muted", textContent: "للتطوير فقط" }) : null,
       f.change === "new" ? el("span", { className: "badge", textContent: "جديدة" }) : null),
     el("td", {}, el("span", { className: "ltr", textContent: f.owasp_category === "UNMAPPED" ? "غير مصنّفة" : f.owasp_category })),
     el("td", {}, el("span", { className: "ltr", textContent: f.location || "" })),

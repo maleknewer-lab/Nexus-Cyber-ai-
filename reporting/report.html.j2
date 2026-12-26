@@ -9,9 +9,10 @@
 {% endmacro %}
 
 {% macro finding(f) %}
-<details class="finding"{% if f.severity.value in ("critical", "high") and total <= 60 %} open{% endif %}>
+<details class="finding"{% if f.severity.value in ("critical", "high") and total <= 60 and dev_tag not in f.tags %} open{% endif %}>
   <summary>{{ sev(f.severity) }} <bdi class="title">{{ f.title }}</bdi>
     {% if change.get(f.id) == "new" %}<span class="badge badge-new">جديدة</span>{% elif change.get(f.id) == "persisting" %}<span class="badge badge-persisting">ما زالت قائمة</span>{% endif %}
+    {% if dev_tag in f.tags %}<span class="badge badge-persisting">للتطوير فقط</span>{% endif %}
     {% if f.location %}<span class="where muted"><span class="ltr">{{ f.location }}</span></span>{% endif %}
   </summary>
   <div class="body">
@@ -98,6 +99,11 @@
     <div><strong class="sev-{{ s.value }}">{{ counts[s] }}</strong>{{ label }}</div>
     {% endfor %}
   </div>
+  {% if dev_counts %}
+  <p class="muted">منها {{ dev_counts.values() | sum }} في مكتبات للتطوير فقط
+    ({% for s, label in severities if dev_counts[s] %}{{ label }}: {{ dev_counts[s] }}{{ "، " if not loop.last }}{% endfor %}).
+    لا تُثبَّت عادةً مع التطبيق المنشور، لكنها تعمل على أجهزة المطورين وخوادم البناء.</p>
+  {% endif %}
 
   {% if gaps %}
   <div class="warn">

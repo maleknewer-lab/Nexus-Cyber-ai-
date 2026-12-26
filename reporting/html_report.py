@@ -25,6 +25,7 @@ import knowledge_base
 from core.finding import Finding, OwaspCategory, Severity
 from core.fingerprint import is_diagnostic
 from core.history import is_active
+from modules.sca import DEV_TAG
 from reporting.scan_view import ScanView
 
 _HERE = Path(__file__).parent
@@ -43,7 +44,7 @@ OWASP_AR = {
 _STATE_AR = {"done": "مكتمل", "aborted": "أُوقف لخروجه عن النطاق", "failed": "توقف بسبب خطأ"}
 _EVIDENCE_AR = {
     "check_id": "القاعدة", "tool": "الأداة", "confidence": "درجة الثقة", "code": "الكود",
-    "package": "المكتبة", "version": "الإصدار", "manifest": "الملف", "scan_mode": "نوع الفحص",
+    "package": "المكتبة", "version": "الإصدار", "manifest": "الملف", "used_in": "الاستخدام", "scan_mode": "نوع الفحص",
     "instance_count": "عدد المواضع", "instances": "أمثلة", "curl": "طلب لإعادة التجربة",
     "extracted": "ما استُخرج", "headers": "الترويسات", "status_code": "رمز الاستجابة",
     "port": "المنفذ", "protocol": "البروتوكول", "service": "الخدمة", "product": "المنتج",
@@ -80,7 +81,8 @@ def _evidence(f: Finding) -> List[Dict[str, Any]]:
 
 
 def _by_severity(findings: List[Finding]) -> List[Finding]:
-    return sorted(findings, key=lambda f: (-f.severity.rank, -(f.cvss_score or 0), f.title, f.location or ""))
+    """Worst first; packages that only developers install after everything else."""
+    return sorted(findings, key=lambda f: (DEV_TAG in f.tags, -f.severity.rank, -(f.cvss_score or 0), f.title, f.location or ""))
 
 
 def _types(findings: List[Finding]) -> List[Dict[str, Any]]:
@@ -141,7 +143,8 @@ def render(view: ScanView) -> str:
             "base-uri 'none'; form-action 'none'",
         state=_STATE_AR.get(record.state, record.state), gaps=gaps,
         severities=[(s, SEVERITY_AR[s]) for s in reversed(Severity)], severity_ar=SEVERITY_AR,
-        counts=Counter(f.severity for f in active), total=len(active),
+        counts=Counter(f.severity for f in active), total=len(active), dev_tag=DEV_TAG,
+        dev_counts=Counter(f.severity for f in active if DEV_TAG in f.tags),
         categories=_categories(active),
         false_positives=_by_severity([f for f in findings if not is_active(f)]),
         evidence=_evidence,

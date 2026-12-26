@@ -53,6 +53,10 @@ _NPM_SEVERITY = {
 _LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
 _SKIP_DIRS = {"node_modules", ".git", "bower_components"}
 
+#: On packages that are installed for development only. None: the tool does not say.
+DEV_TAG = "dev-dependency"
+_USED_IN = {True: "development", False: "production"}
+
 
 def _severity_from_cvss(score: Optional[float]) -> Severity:
     if score is None:
@@ -85,7 +89,7 @@ def _finding(target: Target, module_name: str, package: str, version: Optional[s
              advisory: str, title: str, severity: Severity, manifest: str,
              ids: List[str], cwes: List[str], references: List[str],
              cvss: Optional[float], fix: Optional[str], tool: str,
-             description: str = "") -> Finding:
+             description: str = "", dev: Optional[bool] = None) -> Finding:
     pkg = f"{package}@{version}" if version else package
     return Finding(
         title=f"{package}: {title}"[:200],
@@ -102,12 +106,13 @@ def _finding(target: Target, module_name: str, package: str, version: Optional[s
             "version": version,
             "manifest": manifest,
             "fix": fix,
+            "used_in": _USED_IN.get(dev),
         },
         location=f"{manifest} ({pkg})",
         remediation=fix,
         references=references,
         cvss_score=cvss,
-        tags=["sca", advisory] + [i for i in ids if i != advisory] + cwes,
+        tags=["sca", advisory] + [i for i in ids if i != advisory] + cwes + ([DEV_TAG] if dev else []),
     )
 
 
@@ -154,6 +159,7 @@ def parse_npm_audit_json(data: Dict[str, Any], target: Target, manifest: str = "
                 fix=fix_text,
                 tool="npm-audit",
                 description=f"{via.get('title', '')} — affected range {via.get('range', '?')}.".strip(" —"),
+                dev=vuln.get("dev"),
             ))
     return findings
 
@@ -172,6 +178,9 @@ def parse_osv_json(data: Dict[str, Any], target: Target, root: Optional[Path] = 
                 manifest = source
         for pkg in result.get("packages", []) or []:
             info = pkg.get("package", {}) or {}
+            groups = pkg.get("dependency_groups")
+            # Without a group it is a production package, but only npm lockfiles are sure to say.
+            dev = set(groups) == {"dev"} if groups else (False if source.endswith(_LOCKFILES) else None)
             # Per-group max CVSS score, keyed by every id in the group.
             group_score: Dict[str, float] = {}
             for group in pkg.get("groups", []) or []:
@@ -201,8 +210,21 @@ def parse_osv_json(data: Dict[str, Any], target: Target, root: Optional[Path] = 
                     fix=None,
                     tool="osv-scanner",
                     description=str(vuln.get("details") or vuln.get("summary") or "")[:2000],
+                    dev=dev,
                 ))
     return findings
+
+
+def mark_dev_packages(data: Dict[str, Any], lockfile: Path) -> None:
+    """Note in npm's report which packages the lockfile installs for development only."""
+    try:
+        packages = json.loads(lockfile.read_text(encoding="utf-8")).get("packages") or {}
+    except (OSError, ValueError, AttributeError):
+        return
+    for vuln in (data.get("vulnerabilities") or {}).values():
+        nodes = [packages.get(n) for n in vuln.get("nodes") or []]
+        if nodes and all(isinstance(n, dict) for n in nodes):
+            vuln["dev"] = all(n.get("dev") is True for n in nodes)
 
 
 def merge_duplicates(findings: Iterable[Finding]) -> List[Finding]:
@@ -224,6 +246,10 @@ def merge_duplicates(findings: Iterable[Finding]) -> List[Finding]:
                 index[(pkg, i)] = f
             continue
         existing.tags = sorted(set(existing.tags) | set(f.tags))
+        uses = {existing.evidence.get("used_in"), f.evidence.get("used_in")} - {None}
+        existing.evidence["used_in"] = "production" if "production" in uses else next(iter(uses), None)
+        if "production" in uses:
+            existing.tags = [t for t in existing.tags if t != DEV_TAG]
         existing.references = sorted(set(existing.references) | set(f.references))
         tools = set(str(existing.evidence.get("tool", "")).split("+")) | {str(f.evidence.get("tool"))}
         existing.evidence["tool"] = "+".join(sorted(t for t in tools if t))
@@ -350,6 +376,10 @@ class ScaModule(Module):
             data = json.loads(proc.stdout)
             if "error" in data and "vulnerabilities" not in data:
                 raise RuntimeError(str(data["error"].get("summary", data["error"]))[:500])
+            # npm reads npm-shrinkwrap.json first.
+            lock = next((work / n for n in reversed(_LOCKFILES) if (work / n).is_file()), None)
+            if lock is not None:
+                mark_dev_packages(data, lock)
             return data
 
     def _run_osv(self, root: Path) -> Dict[str, Any]:

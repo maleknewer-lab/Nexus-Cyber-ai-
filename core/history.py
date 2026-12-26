@@ -51,6 +51,10 @@ class ScanRecord:
     state: str = "done"  # done | aborted | failed
     error: Optional[str] = None
     active: bool = False
+    # Path of the scope file this scan ran against, so a finding can later be
+    # verified (its PoC run locally) from the same authorized scope. Optional and
+    # defaulted for backward compatibility with scans recorded before this field.
+    scope_path: Optional[str] = None
     started_at: str = field(default_factory=utc_now)
     finished_at: Optional[str] = None
     coverage: Coverage = field(default_factory=dict)

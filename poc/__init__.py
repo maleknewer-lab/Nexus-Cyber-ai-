@@ -47,6 +47,7 @@ __all__ = [
     "run_poc",
     "judge",
     "apply_verdict",
+    "verify_finding",
     "run_results",
     "verify_results",
     "suppress_rejected",
@@ -79,6 +80,35 @@ def annotate(findings: List[Finding]) -> int:
 def annotate_results(results: Dict[str, List[Finding]]) -> int:
     """Annotate every finding across a ``{target: [Finding, ...]}`` result map."""
     return sum(annotate(findings) for findings in results.values())
+
+
+def verify_finding(finding: Finding, scope, allow_run: bool = True) -> Optional[Poc]:
+    """
+    Run and judge the PoC of a *single* finding — local-only, fail-closed.
+
+    Reconstructs the finding's PoC (if any), resolves its target from ``scope``,
+    executes it through :func:`poc.runner.run_poc` (which enforces the
+    loopback / ``is_local`` gate — a non-local target is refused and nothing is
+    sent), records the verdict on the finding, and stores the run back on
+    ``finding.evidence["poc"]``. Returns the :class:`Poc` (with its ``run``
+    result) or ``None`` when the finding carries no PoC.
+
+    Used by the web UI's per-finding "run the proof locally" button, so one
+    click verifies exactly one finding and never auto-runs anything else.
+    """
+    data = finding.evidence.get("poc")
+    if not isinstance(data, dict):
+        return None
+    poc = Poc.from_dict(data)
+    target = scope.targets.get(finding.target)
+    if target is None:
+        poc.run = {"status": "refused",
+                   "detail": f"الهدف {finding.target!r} غير موجود في النطاق."}
+    else:
+        run_poc(poc, target, scope, allow_run=allow_run)
+    apply_verdict(finding, poc)
+    finding.evidence["poc"] = poc.to_dict()
+    return poc
 
 
 def run_results(results: Dict[str, List[Finding]], scope, allow_run: bool = False) -> int:

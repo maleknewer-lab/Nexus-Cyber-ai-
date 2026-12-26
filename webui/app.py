@@ -16,6 +16,7 @@ its URL carries a signature that is valid for that one report only.
 from __future__ import annotations
 
 import hmac
+import logging
 import secrets
 from pathlib import Path
 from typing import List, Literal
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import knowledge_base
+import poc
 from core.fingerprint import fingerprint
 from core.scope import Scope, ScopeError
 from core.suppressions import SuppressionStore, is_user_mark
@@ -37,6 +39,8 @@ from webui.runs import RunBusyError, RunManager
 
 ROOT = Path(__file__).resolve().parent.parent
 _PAGE = Path(__file__).with_name("index.html")
+
+log = logging.getLogger("nexus.web")
 
 
 class RunRequest(BaseModel):
@@ -49,6 +53,10 @@ class RunRequest(BaseModel):
 class MarkRequest(BaseModel):
     fingerprint: str
     reason: str = Field(default="", max_length=500)
+
+
+class VerifyRequest(BaseModel):
+    finding_id: str
 
 
 def _view_json(view: ScanView, report_url: str) -> dict:
@@ -70,6 +78,16 @@ def _view_json(view: ScanView, report_url: str) -> dict:
             "counts": diff.counts(), "first_checked": diff.first_checked,
             **{name: [f.to_dict() for f in getattr(diff, name)] for name in ("fixed", "not_rechecked")},
         },
+    }
+
+
+def _finding_json(f) -> dict:
+    """One finding in the same shape the page already consumes (minus ``change``,
+    which only a comparison produces and which verification never alters)."""
+    entry = knowledge_base.lookup(f)
+    return {
+        **f.to_dict(), "fingerprint": fingerprint(f),
+        "user_mark": is_user_mark(f), "kb": entry.id if entry else None,
     }
 
 
@@ -192,6 +210,36 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
             raise HTTPException(404, "No such finding in this scan.") from exc
         except (OSError, ValueError) as exc:
             raise HTTPException(500, str(exc)) from exc
+
+    @app.post("/api/scans/{scan_id}/verify", dependencies=api)
+    def verify(scan_id: str, req: VerifyRequest) -> dict:
+        # Run ONE finding's PoC against the local copy and judge it. Execution is
+        # fail-closed in poc.runner (loopback / is_local only); a non-local target
+        # is refused there and nothing is sent. Started only by this call — i.e. a
+        # click — never automatically.
+        try:
+            record = runs.load(scan_id)
+        except KeyError as exc:
+            raise HTTPException(404, "No such scan.") from exc
+        except ValueError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        if not record.scope_path:
+            raise HTTPException(409, "This scan has no recorded scope file, so a PoC "
+                                "cannot be run for it. Re-run the scan, then verify.")
+        scope = _load_scope(record.scope_path)  # re-read: the scope at run time
+        finding = next((f for f in record.findings if f.id == req.finding_id), None)
+        if finding is None:
+            raise HTTPException(404, "No such finding in this scan.")
+        data = finding.evidence.get("poc")
+        if not (isinstance(data, dict) and data.get("runnable")):
+            raise HTTPException(400, "This finding has no runnable PoC; only a manual "
+                                "test plan is available.")
+        poc.verify_finding(finding, scope, allow_run=True)
+        try:
+            runs.history.save(record)  # persist the verdict; the report reflects it
+        except (OSError, ValueError) as exc:  # the verdict is still returned
+            log.error("Could not persist verification for scan %s: %s", scan_id, exc)
+        return {"finding": _finding_json(finding)}
 
     @app.delete("/api/false-positives/{fp}", dependencies=api, status_code=204)
     def unmark(fp: str) -> None:

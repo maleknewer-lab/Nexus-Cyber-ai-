@@ -102,7 +102,7 @@ class RunManager:
                 raise RunBusyError("A scan is already running.")
             run = self.current = Run(scope_path, ScanRecord(
                 engagement=scope.engagement, targets=targets, modules=modules,
-                state="running", active=active))
+                state="running", active=active, scope_path=scope_path))
         orchestrator = Orchestrator(
             scope, build_modules(args), analysis=build_analysis(args),
             on_progress=run.on_progress,

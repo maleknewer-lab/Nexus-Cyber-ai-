@@ -86,6 +86,8 @@ pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid
 .plan pre { margin-bottom: 8px; }
 .poc { border-inline-start: 3px solid var(--high); padding-inline-start: 14px; margin: 8px 0 12px; }
 .poc-warn { color: var(--high); font-weight: 600; }
+.run-poc { font-weight: 600; }
+.run-status.err { color: var(--err-text); }
 summary { cursor: pointer; margin-top: 14px; }
 </style>
 </head>
@@ -514,6 +516,12 @@ function findingRow(f) {
 
 function detailRow(f) {
   const cell = el("div", { className: "detail" });
+  fillDetail(cell, f);
+  return el("tr", {}, el("td", { colSpan: 6 }, cell));
+}
+
+function fillDetail(cell, f) {
+  cell.replaceChildren();
   if (f.description) cell.append(el("p", { textContent: f.description, dir: "auto" }));
   const kb = view.kb[f.kb];
   if (kb) {
@@ -529,13 +537,12 @@ function detailRow(f) {
       ? el("a", { href: ref, textContent: ref, target: "_blank", rel: "noopener noreferrer" }) : ref));
   }
   const { code_hash, suppressed_by, suppressed_reason, test_plan: plan, poc, verification, routes, ...evidence } = f.evidence;
-  if (poc) cell.append(pocBlock(poc, verification));
+  if (poc) cell.append(pocBlock(f, poc, verification, () => fillDetail(cell, f)));
   if (plan) cell.append(testPlan(plan));
   if (routes) cell.append(el("pre", { textContent: routes.join("\n") }));
   if (suppressed_reason) cell.append(el("p", {}, el("strong", { textContent: "سبب الكبت: " }), el("bdi", { textContent: suppressed_reason })));
   if (Object.keys(evidence).length) cell.append(el("pre", { textContent: JSON.stringify(evidence, null, 2) }));
   cell.append(markControls(f));
-  return el("tr", {}, el("td", { colSpan: 6 }, cell));
 }
 
 const VERDICT_AR = { confirmed: "مؤكَّد", rejected: "مرفوض", unverifiable: "غير قابل للتحقق" };
@@ -550,7 +557,23 @@ function verdictBadge(verification) {
     verification.matched ? el("span", { className: "muted ltr", textContent: ` — ${verification.matched}` }) : null);
 }
 
-function pocBlock(poc, verification) {
+async function runProof(f, btn, status, rerender) {
+  btn.disabled = true;
+  status.className = "run-status muted";
+  status.textContent = "جارٍ التشغيل على نسخة محلية…";
+  try {
+    const res = await (await api(`/api/scans/${view.scan.id}/verify`, {
+      method: "POST", body: JSON.stringify({ finding_id: f.id }) })).json();
+    Object.assign(f, res.finding);  // keeps UI-only keys (kb, change, fingerprint)
+    rerender();  // redraw this detail with the verdict and the run response
+  } catch (e) {
+    btn.disabled = false;
+    status.className = "run-status err";
+    status.textContent = e.message;
+  }
+}
+
+function pocBlock(f, poc, verification, rerender) {
   const line = (label, text) => el("p", {}, el("strong", { textContent: `${label}: ` }), text);
   const children = [
     el("p", {},
@@ -561,6 +584,14 @@ function pocBlock(poc, verification) {
   ];
   const vb = verdictBadge(verification);
   if (vb) children.push(vb);
+  if (poc.runnable) {
+    const status = el("bdi", { className: "run-status muted" });
+    const btn = el("button", { type: "button", className: "run-poc",
+      textContent: "شغّل الإثبات على نسخة محلية" });
+    btn.onclick = () => runProof(f, btn, status, rerender);
+    children.push(el("p", {}, btn, " ", status,
+      el("span", { className: "muted", textContent: " — يُشغَّل على الهدف المحلي فقط؛ غير ذلك يُرفض." })));
+  }
   if (poc.summary) children.push(el("p", { textContent: poc.summary, dir: "auto" }));
   children.push(el("pre", { className: "ltr", textContent: poc.content }));
   if (poc.expected) children.push(line("متوقع", el("bdi", { textContent: poc.expected })));

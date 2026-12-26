@@ -108,3 +108,22 @@ def test_scan_cli_records_and_writes_html(tmp_path, monkeypatch, extra, recorded
                      "--html", str(out), *extra]) == 0
     assert "code of a" in out.read_text(encoding="utf-8")
     assert len(ScanHistory().list()) == recorded
+
+
+def test_verification_badge_rendered():
+    from core.finding import VerificationStatus
+    f = mk("xss", tags=["CWE-79"], owasp=OwaspCategory.A03_INJECTION)
+    f.verification = VerificationStatus.CONFIRMED
+    f.evidence["verification"] = {"status": "confirmed", "reason": "أثبت الرد الثغرة",
+                                  "matched": "<script>alert"}
+    f.evidence["poc"] = {"vuln_type": "xss", "runnable": True, "content": "GET /x",
+                         "warning": "w", "summary": "s", "expected": "e", "run": None}
+    page = render(scan(f))
+    assert '<span class="badge badge-confirmed">مؤكَّد</span>' in page
+    assert "<strong>التحقق:</strong>" in page
+    # a not_run verification shows no verdict line
+    g = mk("sqli")
+    g.evidence["poc"] = {"vuln_type": "sql-injection", "runnable": True, "content": "GET /s",
+                        "warning": "w", "summary": "s", "expected": "e", "run": None}
+    page2 = render(scan(g))
+    assert "<strong>التحقق:</strong>" not in page2

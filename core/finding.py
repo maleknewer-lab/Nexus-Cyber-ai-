@@ -75,6 +75,30 @@ class FindingStatus(str, Enum):
     FIXED = "fixed"
 
 
+class VerificationStatus(str, Enum):
+    """
+    Result of *actively verifying* a finding by running a PoC against a local
+    copy and judging the response (see :mod:`poc.verifier`).
+
+    This is independent of :class:`FindingStatus`: a finding can be ``OPEN``
+    while its verification is still ``NOT_RUN``. Verification only ever adds
+    evidence; it is produced by executing a proof-of-concept, never by a static
+    guess.
+
+    ``NOT_RUN``       — no PoC was executed for this finding (the default).
+    ``CONFIRMED``     — the PoC ran locally and the response proves the weakness.
+    ``REJECTED``      — the PoC ran locally and the app handled it safely
+                        (strong signal the finding is a false alarm).
+    ``UNVERIFIABLE``  — a PoC exists but the response is inconclusive, or the
+                        class cannot be judged automatically (needs a human).
+    """
+
+    NOT_RUN = "not_run"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+    UNVERIFIABLE = "unverifiable"
+
+
 @dataclass
 class Finding:
     """
@@ -95,6 +119,9 @@ class Finding:
     # Provenance
     source_module: str
     status: FindingStatus = FindingStatus.OPEN
+    # Active verification outcome (filled only after a PoC runs locally). Any
+    # supporting proof is stored under ``evidence["verification"]``.
+    verification: VerificationStatus = VerificationStatus.NOT_RUN
 
     # Identity & timing
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -119,6 +146,7 @@ class Finding:
         data["severity"] = self.severity.value
         data["owasp_category"] = self.owasp_category.value
         data["status"] = self.status.value
+        data["verification"] = self.verification.value
         return data
 
     def to_json(self, indent: int = 2) -> str:
@@ -131,6 +159,8 @@ class Finding:
         data["severity"] = Severity(data["severity"])
         data["owasp_category"] = OwaspCategory(data["owasp_category"])
         data["status"] = FindingStatus(data.get("status", FindingStatus.OPEN.value))
+        data["verification"] = VerificationStatus(
+            data.get("verification", VerificationStatus.NOT_RUN.value))
         return cls(**data)
 
 

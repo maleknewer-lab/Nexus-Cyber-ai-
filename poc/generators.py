@@ -153,13 +153,15 @@ def _with_param(url: str, param: str, value: str) -> str:
 
 
 def _http_poc(ctx: Context, payload: str, *, vuln_type: str, title: str, summary: str,
-              expected: str, param_hint: str = _DEFAULT_PARAM) -> Poc:
+              expected: str, param_hint: str = _DEFAULT_PARAM,
+              check: Optional[Dict[str, object]] = None) -> Poc:
     """
     Build a runnable HTTP PoC that places ``payload`` in a parameter.
 
     GET → the payload goes in the query string; other methods → a urlencoded
     form body. The resulting request is inert until :mod:`poc.runner` replays
-    it against a *local* target.
+    it against a *local* target. ``check`` carries the machine-checkable rules
+    :mod:`poc.verifier` uses to judge the response (``None`` = human judges).
     """
     method = (ctx.method or "GET").upper()
     param = ctx.param or param_hint
@@ -172,7 +174,40 @@ def _http_poc(ctx: Context, payload: str, *, vuln_type: str, title: str, summary
         request = HttpRequest(method, ctx.url, headers, body=urlencode({param: payload}))
     content = request.as_raw()
     return Poc(finding_id=ctx.finding.id, vuln_type=vuln_type, title=title, summary=summary,
-               language="http", content=content, runnable=True, request=request, expected=expected)
+               language="http", content=content, runnable=True, request=request,
+               expected=expected, check=check)
+
+
+# ---------------------------------------------------------------------------
+# Machine-checkable verdict rules, one set per class that the verifier can
+# judge automatically. Signatures are deliberately specific to the payloads
+# above so a match is strong evidence, not a coincidence.
+# ---------------------------------------------------------------------------
+
+_CHECK_SQLI = {
+    "confirm_body": [
+        r"SQLITE_ERROR", r"SQLITE_CONSTRAINT", r"Sequelize[A-Za-z]*Error",
+        r"You have an error in your SQL syntax", r"SQL syntax.*MySQL",
+        r"unterminated quoted string", r"syntax error at or near",
+        r"ORA-\d{5}", r"PG::\w+Error", r"psycopg2\.", r"sqlite3\.OperationalError",
+        r"near \"[^\"]*\": syntax error",
+    ],
+}
+# The exact injected script, reflected un-escaped vs. HTML-escaped.
+_CHECK_XSS = {
+    "confirm_body": [r"<script>alert\(document\.domain\)</script>"],
+    "reject_body": [r"&lt;script&gt;alert\(document\.domain\)",
+                    r"&#(?:60|x3c);script"],
+}
+_CHECK_CMDI = {"confirm_body": [r"uid=\d+\([^)]+\)\s+gid=\d+"]}
+_CHECK_TRAVERSAL = {
+    "confirm_body": [r"root:.*:0:0:", r"\[fonts\][\s\S]*\[extensions\]",
+                     r"for 16-bit app support"],
+}
+_CHECK_OPEN_REDIRECT = {
+    "confirm_status": [301, 302, 303, 307, 308],
+    "confirm_header": {"name": "location", "regex": r"^https?://(?:www\.)?example\.org"},
+}
 
 
 def _manual_poc(ctx: Context, *, vuln_type: str, title: str, summary: str, steps: List[str],
@@ -202,7 +237,8 @@ def _gen_sqli(ctx: Context) -> Poc:
                 "أو رسالة خطأ من قاعدة البيانات). سليم إذا عاملها التطبيق كنص عادي.")
     if ctx.has_endpoint:
         return _http_poc(ctx, payload, vuln_type="sql-injection",
-                         title="إثبات حقن SQL", summary=summary, expected=expected)
+                         title="إثبات حقن SQL", summary=summary, expected=expected,
+                         check=_CHECK_SQLI)
     return _manual_poc(ctx, vuln_type="sql-injection", title="إثبات حقن SQL", summary=summary,
                        payload=payload, expected=expected,
                        steps=["شغّل نسخة محلية من التطبيق.",
@@ -218,7 +254,8 @@ def _gen_xss(ctx: Context) -> Poc:
                 "سليم إذا انعكست مهرَّبة كنص (&lt;script&gt;).")
     if ctx.has_endpoint:
         poc = _http_poc(ctx, payload, vuln_type="xss", title="إثبات XSS منعكس",
-                        summary=summary, expected=expected, param_hint="q")
+                        summary=summary, expected=expected, param_hint="q",
+                        check=_CHECK_XSS)
         return poc
     return _manual_poc(ctx, vuln_type="xss", title="إثبات XSS", summary=summary,
                        payload=payload, expected=expected,
@@ -233,7 +270,8 @@ def _gen_cmdi(ctx: Context) -> Poc:
     expected = "ثغرة إذا ظهر ناتج الأمر (مثل مخرجات id) في الرد. سليم إذا رُفض أو عومل كنص."
     if ctx.has_endpoint:
         return _http_poc(ctx, payload, vuln_type="command-injection",
-                         title="إثبات حقن أوامر", summary=summary, expected=expected, param_hint="host")
+                         title="إثبات حقن أوامر", summary=summary, expected=expected,
+                         param_hint="host", check=_CHECK_CMDI)
     return _manual_poc(ctx, vuln_type="command-injection", title="إثبات حقن أوامر", summary=summary,
                        payload=payload, expected=expected,
                        steps=["شغّل نسخة محلية من التطبيق.",
@@ -249,7 +287,7 @@ def _gen_path_traversal(ctx: Context) -> Poc:
     if ctx.has_endpoint:
         return _http_poc(ctx, payload, vuln_type="path-traversal",
                          title="إثبات اجتياز المسارات", summary=summary, expected=expected,
-                         param_hint="file")
+                         param_hint="file", check=_CHECK_TRAVERSAL)
     return _manual_poc(ctx, vuln_type="path-traversal", title="إثبات اجتياز المسارات",
                        summary=summary, payload=payload, expected=expected,
                        steps=["شغّل نسخة محلية من التطبيق.",
@@ -286,7 +324,7 @@ def _gen_open_redirect(ctx: Context) -> Poc:
     if ctx.has_endpoint:
         return _http_poc(ctx, payload, vuln_type="open-redirect",
                          title="إثبات إعادة التوجيه المفتوحة", summary=summary, expected=expected,
-                         param_hint="next")
+                         param_hint="next", check=_CHECK_OPEN_REDIRECT)
     return _manual_poc(ctx, vuln_type="open-redirect", title="إثبات إعادة التوجيه المفتوحة",
                        summary=summary, payload=payload, expected=expected,
                        steps=["شغّل نسخة محلية من التطبيق.",

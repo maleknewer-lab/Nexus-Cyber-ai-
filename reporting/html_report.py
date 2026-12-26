@@ -53,7 +53,7 @@ _EVIDENCE_AR = {
 }
 # Bookkeeping, or already shown elsewhere on the finding.
 _EVIDENCE_HIDDEN = {"code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged",
-                    "test_plan", "poc"}
+                    "test_plan", "poc", "verification"}
 
 
 def _evidence(f: Finding) -> List[Dict[str, Any]]:

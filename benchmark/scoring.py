@@ -168,6 +168,23 @@ def format_recall(name: str, r: Recall) -> str:
     return text + ")" + (f"\n  missed: {', '.join(missed)}" if missed else "")
 
 
+def verification_counts(findings: Sequence[Finding]) -> Dict[str, int]:
+    """Count findings by active-verification outcome (see :mod:`poc.verifier`)."""
+    counts = {"confirmed": 0, "rejected": 0, "unverifiable": 0, "not_run": 0}
+    for f in findings:
+        counts[f.verification.value] = counts.get(f.verification.value, 0) + 1
+    return counts
+
+
+def format_verification(counts: Dict[str, int]) -> str:
+    judged = counts["confirmed"] + counts["rejected"] + counts["unverifiable"]
+    if not judged:
+        return "Verification          : no PoC was run (static-only or no local target)"
+    return (f"Verification          : {counts['confirmed']} confirmed, "
+            f"{counts['rejected']} rejected (auto-suppressed), "
+            f"{counts['unverifiable']} unverifiable, by running PoCs on the local copy")
+
+
 def format_precision(p: Precision) -> str:
     if p.rate is None:
         return "Precision             : not known, no finding was reviewed"

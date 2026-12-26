@@ -175,3 +175,22 @@ def test_shipped_lists_are_consistent():
     reviewed = yaml.safe_load((folder / "reviewed_findings.yaml").read_text(encoding="utf-8"))["findings"]
     assert len(reviewed) == len({(r["check"], r["place"]) for r in reviewed})
     assert {r["verdict"] for r in reviewed} == {"vulnerability", "hardening", "false_alarm"}
+
+
+def test_verification_counts_and_format():
+    from core.finding import VerificationStatus
+    fs = [
+        Finding(title="a", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION,
+                target="t", source_module="dast", verification=VerificationStatus.CONFIRMED),
+        Finding(title="b", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION,
+                target="t", source_module="dast", verification=VerificationStatus.REJECTED),
+        Finding(title="c", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION,
+                target="t", source_module="dast", verification=VerificationStatus.UNVERIFIABLE),
+        Finding(title="d", severity=Severity.HIGH, owasp_category=OwaspCategory.A03_INJECTION,
+                target="t", source_module="sast"),  # not_run default
+    ]
+    counts = scoring.verification_counts(fs)
+    assert counts == {"confirmed": 1, "rejected": 1, "unverifiable": 1, "not_run": 1}
+    assert "1 confirmed" in scoring.format_verification(counts)
+    assert "no PoC was run" in scoring.format_verification(
+        {"confirmed": 0, "rejected": 0, "unverifiable": 0, "not_run": 3})

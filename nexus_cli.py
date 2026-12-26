@@ -137,6 +137,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Skip the analysis layer (raw findings).")
     parser.add_argument("--no-poc", action="store_true",
                         help="Do not generate proof-of-concept (PoC) exploits for findings.")
+    parser.add_argument("--no-auto-suppress", action="store_true",
+                        help="Keep findings a local PoC rejected as open "
+                             "(by default they are auto-marked false positive).")
     parser.add_argument("--run-poc", action="store_true",
                         help="Execute runnable PoCs — ONLY against local copies "
                              "(loopback host or `is_local: true` in scope.yaml). "
@@ -193,9 +196,17 @@ def main(argv=None) -> int:
         if made:
             print(f"Generated {made} proof-of-concept (PoC) exploit(s).")
         if args.run_poc:
-            ran = poc_gen.run_results(results, scope, allow_run=True)
-            print(f"Ran {ran} PoC(s) against local targets "
+            summary = poc_gen.verify_results(
+                results, scope, allow_run=True, auto_suppress=not args.no_auto_suppress)
+            print(f"Ran {summary['ran']} PoC(s) against local targets "
                   "(non-local targets refused, fail-closed).")
+            print(f"Verification: {summary['confirmed']} confirmed, "
+                  f"{summary['rejected']} rejected, "
+                  f"{summary['unverifiable']} unverifiable, "
+                  f"{summary['not_run']} not run.")
+            if summary.get("auto_suppressed"):
+                print(f"Auto-suppressed {summary['auto_suppressed']} finding(s) "
+                      "rejected by local verification.")
     elif args.run_poc:
         print("--run-poc ignored because --no-poc disabled PoC generation.", file=sys.stderr)
 

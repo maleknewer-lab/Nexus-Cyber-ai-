@@ -48,6 +48,7 @@ from modules.recon import ReconModule                # noqa: E402
 from modules.sast import SastModule                  # noqa: E402
 from modules.sca import ScaModule                    # noqa: E402
 
+import poc as poc_gen                                 # noqa: E402
 from benchmark import scoring                        # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -94,6 +95,11 @@ def main(argv=None) -> int:
                         help="Override semgrep config(s), e.g. a local ruleset. "
                              "Default: the bundled rules plus registry packs "
                              "(those need semgrep.dev and are skipped without it).")
+    parser.add_argument("--run-poc", action="store_true",
+                        help="After scanning, run each runnable PoC against the LOCAL copy, judge "
+                             "the response, and auto-suppress findings the app handled safely. "
+                             "Fail-closed: only loopback / is_local targets are touched. Meaningful "
+                             "with a running container (DAST findings carry a URL to replay).")
     parser.add_argument("--report", help="Write the JSON benchmark result here.")
     args = parser.parse_args(argv)
     use_env_tools()
@@ -106,10 +112,18 @@ def main(argv=None) -> int:
 
     orchestrator = Orchestrator(scope, modules, analysis=AnalysisLayer())
     results = orchestrator.run([args.target])
+
+    verification = None
+    if args.run_poc:
+        # Generate, run locally (fail-closed), judge, and auto-suppress rejected.
+        verification = poc_gen.verify_results(results, scope, allow_run=True, auto_suppress=True)
+
     findings = results.get(args.target, [])
 
     result = scoring.score(findings, ground_truth, active)
     print(scoring.format_report(result))
+    if verification is not None:
+        print(scoring.format_verification(scoring.verification_counts(findings)))
     reviewed = yaml.safe_load(Path(args.reviewed).read_text(encoding="utf-8"))
     code_path = scope.authorize(args.target).code_path or ""
     # Advisories about packages come from a database; nobody reviews them one by one.
@@ -130,6 +144,7 @@ def main(argv=None) -> int:
             "result": result.as_dict(),
             "precision": precision.as_dict(),
             "recall": {name: r.as_dict() for name, r in recall.items()},
+            "verification": scoring.verification_counts(findings) if verification else None,
             "findings": [f.to_dict() for f in findings],
         }, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nJSON report written to {out}")

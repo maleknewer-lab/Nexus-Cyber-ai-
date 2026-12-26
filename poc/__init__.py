@@ -29,10 +29,11 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from core.finding import Finding
+from core.finding import Finding, FindingStatus, VerificationStatus
 from poc.generators import classify, generate
 from poc.poc import WARNING_AR, Poc
 from poc.runner import PocSafetyError, is_local_target, run_poc
+from poc.verifier import apply_verdict, judge
 
 __all__ = [
     "Poc",
@@ -44,6 +45,12 @@ __all__ = [
     "annotate_results",
     "is_local_target",
     "run_poc",
+    "judge",
+    "apply_verdict",
+    "run_results",
+    "verify_results",
+    "suppress_rejected",
+    "verification_summary",
 ]
 
 
@@ -99,5 +106,62 @@ def run_results(results: Dict[str, List[Finding]], scope, allow_run: bool = Fals
                 result = run_poc(poc, target, scope, allow_run=allow_run)
                 if result.get("status") == "ran":
                     ran += 1
+            # Judge the run and record the verdict on the finding + its PoC.
+            apply_verdict(finding, poc)
             finding.evidence["poc"] = poc.to_dict()
     return ran
+
+
+# Verdicts that only ever lower confidence, so auto-suppression is safe.
+_SUPPRESSIBLE = {FindingStatus.OPEN, FindingStatus.CONFIRMED}
+
+
+def suppress_rejected(findings: List[Finding]) -> int:
+    """
+    Auto-mark as false positives the findings a local PoC *rejected*.
+
+    A ``REJECTED`` verdict means the running app handled the exploit payload
+    safely — strong, behaviour-based evidence the finding is noise. Only
+    findings a human has not already judged are touched (a manual
+    ``FALSE_POSITIVE``/``FIXED`` stands), and the reason is recorded so the
+    suppression is auditable and reversible. Returns the count suppressed.
+    """
+    count = 0
+    for f in findings:
+        if (f.verification == VerificationStatus.REJECTED
+                and f.status in _SUPPRESSIBLE):
+            f.status = FindingStatus.FALSE_POSITIVE
+            f.evidence.setdefault("suppressed_reason",
+                                  "رفضه التحقق الآلي: عالج التطبيق الحمولة بأمان على نسخة محلية.")
+            f.evidence["suppressed_by"] = "verification"
+            count += 1
+    return count
+
+
+def verify_results(results: Dict[str, List[Finding]], scope, allow_run: bool = True,
+                   auto_suppress: bool = True) -> Dict[str, int]:
+    """
+    Full verification pass over a result map: run runnable PoCs locally, judge
+    each response, and (optionally) suppress the findings a PoC rejected.
+
+    Returns a summary dict of the verdict counts plus how many were run and
+    auto-suppressed. Safe by construction: execution still goes through the
+    fail-closed local-only gate in :mod:`poc.runner`.
+    """
+    annotate_results(results)
+    ran = run_results(results, scope, allow_run=allow_run)
+    suppressed = 0
+    if auto_suppress:
+        suppressed = sum(suppress_rejected(f) for f in results.values())
+    summary = verification_summary(results)
+    summary.update(ran=ran, auto_suppressed=suppressed)
+    return summary
+
+
+def verification_summary(results: Dict[str, List[Finding]]) -> Dict[str, int]:
+    """Count findings by verification status across a result map."""
+    counts = {s.value: 0 for s in VerificationStatus}
+    for findings in results.values():
+        for f in findings:
+            counts[f.verification.value] += 1
+    return counts

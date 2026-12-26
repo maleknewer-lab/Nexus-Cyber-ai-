@@ -39,6 +39,16 @@
       {% if poc.summary %}<p dir="auto">{{ poc.summary }}</p>{% endif %}
       <pre class="ltr">{{ poc.content }}</pre>
       {% if poc.expected %}<p><strong>متوقع:</strong> <bdi>{{ poc.expected }}</bdi></p>{% endif %}
+      {% set verif = f.evidence.get("verification") %}
+      {% if verif and verif.status != "not_run" %}
+      <p><strong>التحقق:</strong>
+        {% if verif.status == "confirmed" %}<span class="badge badge-confirmed">مؤكَّد</span>
+        {% elif verif.status == "rejected" %}<span class="badge badge-rejected">مرفوض</span>
+        {% else %}<span class="badge badge-unverifiable">غير قابل للتحقق</span>{% endif %}
+        <bdi class="muted">{{ verif.reason }}</bdi>
+        {% if verif.get("matched") %}<span class="muted">— طابق: <span class="ltr">{{ verif.matched }}</span></span>{% endif %}
+      </p>
+      {% endif %}
       {% set run = poc.run %}
       {% if run and run.status == "ran" %}
       <p class="muted">شُغّل على نسخة محلية — <span class="ltr">{{ run.ran_against }}</span> → HTTP {{ run.status_code }}</p>

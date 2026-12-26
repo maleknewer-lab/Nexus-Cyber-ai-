@@ -96,6 +96,10 @@ class Poc:
     expected: str = ""
     warning: str = WARNING_AR
     run: Optional[Dict[str, Any]] = None
+    #: Machine-checkable rules the verifier applies to a *run* response to reach
+    #: a confirmed / rejected verdict. ``None`` means this class cannot be judged
+    #: automatically (a human decides). See :mod:`poc.verifier` for the schema.
+    check: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)

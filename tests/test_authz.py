@@ -250,3 +250,36 @@ def test_plan_and_route_map_are_in_the_html_report(project):
     assert CHECKS["authz-idor"].steps[1] in page and "ID_OF_USER_A/confirm" in page
     assert "GET /api/admin/users  [requireLogin]" in page
     assert "&#34;steps&#34;" not in page  # shown as a plan, not as raw data
+
+
+def test_groups_of_checks_in_other_files_count(project):
+    routes = {f["route"] for f in (x.evidence for x in run(project({
+        "app.js": """
+const app = require('express')();
+const mw = require('./mw');
+app.put('/users/:id', mw.member, users.edit);
+app.put('/cards/:id', mw.basic, cards.edit);
+app.put('/orders/:id', [json].concat([mw.requireLogin]), orders.edit);
+app.put('/invoices/:id', [json].concat([mw.count]), invoices.edit);
+""",
+        "mw.js": """
+const auth = require('./auth');
+module.exports.requireLogin = (req, res, next) => req.user ? next() : res.sendStatus(401);
+module.exports.count = (req, res, next) => { hits++; next(); };
+module.exports.member = [module.exports.count, auth.session.authenticate];
+module.exports.basic = [module.exports.count];
+""",
+        "auth.js": "module.exports = { get session () { return require('./session') } };\n",
+    }))) if f.get("check_id") == "authz-missing-auth"}
+    assert routes == {"PUT /cards/:id", "PUT /invoices/:id"}
+
+
+def test_error_handlers_are_no_login_check(project):
+    found = by_route(run(project({"app.js": """
+const app = require('express')();
+app.use((err, req, { statusCode }, next) => { if (statusCode === 401) log(err); next(err); });
+app.get('/metrics', (req, res) => res.end(numbers()));
+app.post('/feedback', (req, res) => res.json(save(req.body.text)));
+"""})))
+    assert "authz-missing-auth" in str(found["GET /metrics"])
+    assert "authz-missing-auth" not in str(found.get("POST /feedback"))

@@ -32,7 +32,8 @@ base, custom rules and assisted authorization testing from the roadmap:
   the packs are listed as not scanned.
 - **Bundled semgrep rules** (`rules/nodejs/`) — SQL/NoSQL/command/code injection,
   path traversal, uploads, hard-coded secrets, CORS, cookies, sessions, JWT, TLS,
-  mass assignment, client-controlled roles, SSRF, weak crypto, money handling. Offline only:
+  mass assignment, client-controlled roles, SSRF, weak crypto, money handling, XSS,
+  redirects, password changes and resets, zip slip, XXE, open folders. Offline only:
   `--semgrep-config nexus-nodejs`.
 - **Authorization module** (`modules/authz.py`) — assisted testing of access control
   and business logic, see [below](#authorization-and-business-logic-tests).
@@ -40,8 +41,10 @@ base, custom rules and assisted authorization testing from the roadmap:
   [below](#financial-checks).
 - **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
   known false positives (vendored/generated/test paths, user-listed rule ids) by
-  marking them `false_positive`, and assigns a rough CVSS score. Conservative:
-  never raises severity, never deletes a finding.
+  marking them `false_positive`, and assigns a rough CVSS score. Two semgrep rules that
+  see one weakness on one line become one finding. `modules/code_context.py` looks at the
+  rest of the project: code samples that no program runs do not count. Conservative:
+  never deletes a finding, and says why one was suppressed.
 - **SCA module** (`modules/sca.py`) — dependency scanning for OWASP **A06**:
   `npm audit` per `package.json` (run on a temp copy; a lockfile is generated
   there with `--ignore-scripts` if the project has none) and `osv-scanner`.

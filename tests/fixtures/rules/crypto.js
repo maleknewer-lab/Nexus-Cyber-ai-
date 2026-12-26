@@ -14,3 +14,7 @@ const obj = serialize.unserialize(cookie);
 const doc = yaml.load(input);
 // ok: nexus-unsafe-deserialization
 const safe = yaml.load(input, { schema: yaml.FAILSAFE_SCHEMA });
+// ok: nexus-unsafe-deserialization
+const own = yaml.load(fs.readFileSync('./swagger.yml', 'utf8'));
+// ok: nexus-unsafe-deserialization
+const texts = yaml.load(fs.readFileSync('./texts/' + key + '.yml', 'utf8'));

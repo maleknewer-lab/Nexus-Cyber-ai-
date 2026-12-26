@@ -11,6 +11,7 @@ rules:
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: MEDIUM
     mode: taint
+    # Not file.originalname: multer cuts the folders off, unless preservePath is set.
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -19,9 +20,18 @@ rules:
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
-              - pattern: $REQ.file.originalname
               - pattern: $REQ.files
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params|headers|cookies)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
       # Next.js: await request.json(), request.nextUrl, formData.get()
       - patterns:
           - pattern-either:
@@ -39,17 +49,36 @@ rules:
       - pattern: sanitizeFilename(...)
       - pattern: Number(...)
       - pattern: parseInt(...)
-      # "resolved.startsWith(root)" and allow-list checks.
+      # Only files with this name can be read, wherever they are: key + '.info.yml'
+      - patterns:
+          - pattern-either:
+              - pattern: $A + "$END"
+              - pattern: path.join(..., $A + "$END")
+          - metavariable-regex: { metavariable: $END, regex: '^[^/]*\w\.\w+$' }
+      # Where the upload library has put the file: a name of its own.
+      - patterns:
+          - pattern: $FILE.path
+          - metavariable-regex: { metavariable: $FILE, regex: '(?i)^[\w.\[\]]*(file|photo|picture|image|upload|avatar)$' }
+      # The session behind a cookie: data of the server.
+      - pattern: $SESSIONS.get($REQ.cookies.$TOKEN)
+      # ['jpg', 'png'].includes(ext) ? ext : 'jpg'
+      - pattern: "[...].includes($Y) ? $Y : $DEFAULT"
+      # "resolved.startsWith(root)" and allow-list checks. name.includes('/') refuses
+      # to leave the folder, except on a Windows server, where "\\" does the same.
       - by-side-effect: true
         patterns:
           - pattern-either:
               - pattern: $X.startsWith(...)
               - pattern: $LIST.includes($X)
               - pattern: $LIST.has($X)
+              - pattern: $X.includes('/')
+              - pattern: $X.includes('..')
           - focus-metavariable: $X
     pattern-sinks:
       - patterns:
           - pattern-either:
+              - pattern: fs.open($P, ...)
+              - pattern: fs.openSync($P, ...)
               - pattern: $FS.readFile($P, ...)
               - pattern: $FS.readFileSync($P, ...)
               - pattern: $FS.writeFile($P, ...)
@@ -86,3 +115,55 @@ rules:
           - pattern: $CB($E, $FILE.originalname)
           - pattern: $CB($E, `...${$FILE.originalname}...`)
           - pattern: $CB($E, $A + $FILE.originalname)
+
+  - id: nexus-zip-slip
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Zip slip: a file is written under the name it has in the archive. A name with
+      "../" leaves the folder and overwrites other files. Compare the resolved path
+      with the folder using startsWith().
+    metadata:
+      cwe: ["CWE-22"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $ENTRY.path
+              - pattern: $ENTRY.entryName
+              - pattern: $ENTRY.fileName
+              - pattern: $ENTRY.header.name
+          - metavariable-regex: { metavariable: $ENTRY, regex: '(?i)^(zip_?)?(entry|header)$' }
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: $X.startsWith(...)
+          - focus-metavariable: $X
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $FS.createWriteStream($P, ...)
+              - pattern: $FS.writeFile($P, ...)
+              - pattern: $FS.writeFileSync($P, ...)
+          - focus-metavariable: $P
+
+  - id: nexus-directory-listing
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Anyone can list the files of this folder in the browser, and find backups, logs
+      or keys. Remove the listing, or put a login check before it.
+    metadata:
+      cwe: ["CWE-548"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $APP.use($PATH, ..., serveIndex(...), ...)
+          - pattern: $APP.use(serveIndex(...))
+          - pattern: $APP.use($PATH, ..., directory(...), ...)
+      # /.well-known is there to be found (RFC 8615).
+      - pattern-not: $APP.use('/.well-known', ...)

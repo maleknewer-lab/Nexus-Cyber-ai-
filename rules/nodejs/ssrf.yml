@@ -18,6 +18,16 @@ rules:
               - pattern: $REQ.params
               - pattern: $REQ.headers
           - metavariable-regex: { metavariable: $REQ, regex: '^(req|request|ctx|ctx\.request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params|headers)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
       # Next.js: await request.json(), request.nextUrl, formData.get()
       - patterns:
           - pattern-either:

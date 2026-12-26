@@ -16,6 +16,9 @@ rules:
           - pattern: $C.createHmac("$ALG", ...)
           - pattern: createHash("$ALG", ...)
       - metavariable-regex: { metavariable: $ALG, regex: '(?i)^(md4|md5|sha-?1|ripemd160)$' }
+    # Build scripts make checksums of their own output.
+    paths:
+      exclude: ["Gruntfile.*", "gulpfile.*", "webpack.*.js", "rollup.config.*", "vite.config.*", "next.config.*"]
 
   - id: nexus-insecure-random
     languages: [javascript, typescript]
@@ -33,6 +36,8 @@ rules:
           - pattern: let $NAME = <... Math.random() ...>
           - pattern: $OBJ.$NAME = <... Math.random() ...>
           - pattern: "({..., $NAME: <... Math.random() ...>, ...})"
+      # A throwaway secret nobody can sign with: the way to close a route for everyone.
+      - pattern-not-inside: "expressJwt({..., secret: '' + Math.random(), ...})"
       - metavariable-regex: { metavariable: $NAME, regex: '(?i).*(token|secret|password|passwd|otp|pin$|nonce|salt|session_?id|reset|verification|coupon|voucher).*' }
 
   - id: nexus-unsafe-deserialization
@@ -51,3 +56,10 @@ rules:
           - pattern: yaml.load(...)
           - pattern: jsyaml.load(...)
       - pattern-not: "$Y.load($X, {..., schema: $SCHEMA, ...})"
+      # A file at a fixed place ships with the application.
+      - pattern-not: $Y.load(<... $FS.readFileSync("...", ...) ...>, ...)
+      - pattern-not: $Y.load(<... $FS.readFileSync("..." + $KEY + "...", ...) ...>, ...)
+      - pattern-not-inside: |
+          $TEXT = $FS.readFileSync("...", ...);
+          ...
+          $Y.load($TEXT, ...);

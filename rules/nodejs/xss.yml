@@ -1,0 +1,124 @@
+# Text of a user that the browser reads as HTML.
+rules:
+  - id: nexus-xss-angular-trust
+    languages: [typescript]
+    severity: WARNING
+    message: >-
+      XSS: Angular is told to trust this value as it is. If a user can write any part of
+      it, their script runs in the browsers of others. Leave the value to Angular, which
+      cleans it, or remove the markup first.
+    metadata:
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $S.bypassSecurityTrustHtml($VALUE)
+          - pattern: $S.bypassSecurityTrustScript($VALUE)
+      - pattern-not: $S.$F("...")
+      - pattern-not: $S.$F(<... DOMPurify.sanitize(...) ...>)
+      - pattern-not: $S.$F(<... $O.sanitize(...) ...>)
+
+  - id: nexus-xss-react-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      XSS: React inserts this value as HTML. If a user can write any part of it, their
+      script runs in the browsers of others. Show it as text, or clean it with DOMPurify.
+    metadata:
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: LOW
+    patterns:
+      - pattern: "{__html: $VALUE}"
+      - pattern-not: '{__html: "..."}'
+      - pattern-not: "{__html: JSON.stringify(...)}"
+      - pattern-not: "{__html: JSON.stringify(...).replace(...)}"
+      # CONSTANT texts, and anything a function has cleaned or produced from trusted code.
+      - metavariable-regex: { metavariable: $VALUE, regex: '(?is)^(?![A-Z][A-Z0-9_]*$)(?!.*(sanitiz|purify|escape|clean)).*' }
+
+  - id: nexus-xss-dom
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      XSS: part of the address of the page is inserted as HTML, so a prepared link runs a
+      script in the browser of whoever opens it. Use textContent.
+    metadata:
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: location.hash
+      - pattern: location.search
+      - pattern: location.href
+      - pattern: window.location.hash
+      - pattern: window.location.search
+      - pattern: window.location.href
+      - pattern: document.URL
+      - pattern: document.referrer
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex: { metavariable: $F, regex: '(?i).*(escape|sanitize|encode).*' }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $VALUE
+              - pattern: $EL.outerHTML = $VALUE
+              - pattern: $EL.innerHTML += $VALUE
+              - pattern: $EL.insertAdjacentHTML($WHERE, $VALUE)
+              - pattern: document.write($VALUE)
+          - focus-metavariable: $VALUE
+
+  - id: nexus-xss-reflected
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      XSS: request data is sent back inside HTML. A prepared link then runs a script on
+      this site. Use a template that escapes, or escape the value.
+    metadata:
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.body
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+          - metavariable-regex: { metavariable: $REQ, regex: '^(req|request)$' }
+      # ({ body, query }, res) => ...: the handler takes the request apart in its parameters.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({..., $PART, ...}, $RES, ...) => { ... }"
+              - pattern-inside: "({..., $PART, ...}: $T, $RES: $U, ...) => { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}, $RES, ...) { ... }"
+              - pattern-inside: "function $F({..., $PART, ...}: $T, $RES: $U, ...) { ... }"
+          - metavariable-regex: { metavariable: $PART, regex: '^(body|query|params)$' }
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          - pattern: $PART
+    pattern-sanitizers:
+      - pattern: encodeURIComponent(...)
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $F(...)
+              - pattern: $O.$F(...)
+          - metavariable-regex: { metavariable: $F, regex: '(?i).*(escape|sanitize|encode|render|stringify).*' }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($HTML)
+              - pattern: $RES.end($HTML)
+              - pattern: $RES.write($HTML)
+          - metavariable-regex: { metavariable: $RES, regex: '^_?(res|response|reply)$' }
+          # Only text with a tag in it; JSON and plain messages are not HTML.
+          - metavariable-regex: { metavariable: $HTML, regex: '(?s).*<\w' }
+          - focus-metavariable: $HTML

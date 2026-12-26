@@ -49,9 +49,15 @@ _PASSES_ON = re.compile(r"\bnext\s*\(\s*\)|express-?jwt", _I)
 ROLE = re.compile(r"\brole|is_?(?:super)?admin|permission|\bability\b|\bscopes?\b", _I)
 
 
+#: (err, req, res, next): Express runs these after a failure, never before a route.
+_ERROR_HANDLER = re.compile(r"\(\s*_?e(?:rr(?:or)?)?\b[^(),]*,\s*_?req\w*\b[^(),]*,[^()]*,\s*_?next\b", _I)
+
+
 def is_auth(call: Call) -> bool:
     if call.checks_login is not None:
         return call.checks_login
+    if _ERROR_HANDLER.search(call.body):
+        return False
     named = bool(_AUTH_NAME.search(call.name)) and not _NOT_AUTH_NAME.search(call.name)
     if not call.body:
         return named or is_role(call)

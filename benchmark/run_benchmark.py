@@ -52,6 +52,8 @@ from benchmark import scoring                        # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
+#: Modules that judge the source code; their findings have a verdict each.
+STATIC = {"sast", "authz", "finance"}
 ALL_MODULES = ("recon", "sast", "authz", "finance", "sca", "dast")
 
 
@@ -78,6 +80,8 @@ def main(argv=None) -> int:
     parser.add_argument("--ground-truth", default=str(HERE / "ground_truth.yaml"))
     parser.add_argument("--reviewed", default=str(HERE / "reviewed_findings.yaml"),
                         help="Verdicts on single findings, for the precision.")
+    parser.add_argument("--known", default=str(HERE / "known_weaknesses.yaml"),
+                        help="Weaknesses known to be in the target, for the recall per weakness.")
     parser.add_argument("--target", default="juice-shop")
     parser.add_argument("--modules", default=",".join(ALL_MODULES),
                         help="Comma-separated modules to run (default: all = "
@@ -107,8 +111,17 @@ def main(argv=None) -> int:
     result = scoring.score(findings, ground_truth, active)
     print(scoring.format_report(result))
     reviewed = yaml.safe_load(Path(args.reviewed).read_text(encoding="utf-8"))
-    precision = scoring.precision(findings, reviewed, scope.authorize(args.target).code_path or "")
+    code_path = scope.authorize(args.target).code_path or ""
+    # Advisories about packages come from a database; nobody reviews them one by one.
+    static = [f for f in findings if f.source_module in STATIC]
+    precision = scoring.precision(static, reviewed, code_path)
+    if STATIC <= set(active):
+        precision.lost = scoring.lost(static, reviewed, code_path)
     print(scoring.format_precision(precision))
+    known = yaml.safe_load(Path(args.known).read_text(encoding="utf-8"))
+    recall = {name: scoring.recall(static, known[name], code_path) for name in ("tagged", "other")}
+    for name, r in recall.items():
+        print(scoring.format_recall(name, r))
 
     if args.report:
         out = Path(args.report)
@@ -116,6 +129,7 @@ def main(argv=None) -> int:
         out.write_text(json.dumps({
             "result": result.as_dict(),
             "precision": precision.as_dict(),
+            "recall": {name: r.as_dict() for name, r in recall.items()},
             "findings": [f.to_dict() for f in findings],
         }, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\nJSON report written to {out}")

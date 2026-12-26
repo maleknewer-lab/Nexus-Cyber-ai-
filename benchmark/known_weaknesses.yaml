@@ -1,0 +1,86 @@
+# Weaknesses known to be in Juice Shop v17.1.1, each with its place, to measure how many
+# the static modules point at (recall per weakness; ground_truth.yaml counts categories).
+#
+#   cwe     what a finding must say to count: the right line for another reason does not
+#   places  "file:line", "file:first-last" or the route
+#   out_of_reach  why reading the source of a Node.js application cannot show it; these
+#           count in the total, and are left out of the second number
+#
+# "tagged" is the complete list of places the authors of Juice Shop marked in the code
+# (vuln-code-snippet ... vuln-line), so it was not chosen to suit the scanner. For the
+# security questions the resetting code counts too, not only the text of the question.
+# "other" was collected by reading the code behind further challenges, including ones
+# known to be missed.
+
+tagged:
+  - {id: directoryListingChallenge, cwe: [548], places: ["server.ts:260-261"]}
+  - {id: accessLogDisclosureChallenge, cwe: [548], places: ["server.ts:272-274"]}
+  - {id: resetPasswordMortyChallenge, cwe: [307], places: ["server.ts:330"]}
+  - {id: changeProductChallenge, cwe: [862], places: ["server.ts:353", "PUT /api/Products/:id"]}
+  - {id: registerAdminChallenge, cwe: [915], places: ["server.ts:476-493"]}
+  - {id: exposedMetricsChallenge, cwe: [862, 200], places: ["server.ts:691", "GET /metrics"]}
+  - {id: restfulXssChallenge, cwe: [79], places: ["frontend/src/app/search-result/search-result.component.ts:125"]}
+  - {id: localXssChallenge, cwe: [79], places: ["frontend/src/app/search-result/search-result.component.ts:151"]}
+  - {id: xssBonusChallenge, cwe: [79], places: ["frontend/src/app/search-result/search-result.component.ts:151"]}
+  - {id: weakPasswordChallenge, cwe: [521], places: ["models/user.ts:77"]}
+  - {id: unionSqlInjectionChallenge, cwe: [89], places: ["routes/search.ts:23"]}
+  - {id: dbSchemaChallenge, cwe: [89], places: ["routes/search.ts:23"]}
+  - {id: loginAdminChallenge, cwe: [89], places: ["routes/login.ts:36"]}
+  - {id: loginBenderChallenge, cwe: [89], places: ["routes/login.ts:36"]}
+  - {id: loginJimChallenge, cwe: [89], places: ["routes/login.ts:36"]}
+  - {id: noSqlReviewsChallenge, cwe: [943], places: ["routes/updateProductReviews.ts:17-20"]}
+  - {id: forgedReviewChallenge, cwe: [639], places: ["routes/updateProductReviews.ts:16-18", "PATCH /rest/products/reviews"]}
+  - {id: redirectChallenge, cwe: [601], places: ["lib/insecurity.ts:138", "routes/redirect.ts:19"]}
+  - {id: resetPasswordJimChallenge, cwe: [640], places: ["data/static/securityQuestions.yml:3", "routes/resetPassword.ts:36-38"]}
+  - {id: resetPasswordBjoernOwaspChallenge, cwe: [640], places: ["data/static/securityQuestions.yml:15", "routes/resetPassword.ts:36-38"]}
+  - {id: resetPasswordBjoernChallenge, cwe: [640], places: ["data/static/securityQuestions.yml:19", "routes/resetPassword.ts:36-38"]}
+  - {id: resetPasswordBenderChallenge, cwe: [640], places: ["data/static/securityQuestions.yml:21", "routes/resetPassword.ts:36-38"]}
+  - {id: resetPasswordUvoginChallenge, cwe: [640], places: ["data/static/securityQuestions.yml:25", "routes/resetPassword.ts:36-38"]}
+  - {id: redirectCryptoCurrencyChallenge, cwe: [601], places: ["lib/insecurity.ts:126-128"], out_of_reach: "which address in a list is outdated is not in the code"}
+  - {id: adminSectionChallenge, cwe: [425], places: ["frontend/src/app/app.routing.ts:62"], out_of_reach: "a page the client hides; the code shows no mistake"}
+  - {id: scoreBoardChallenge, cwe: [425], places: ["frontend/src/app/app.routing.ts:173"], out_of_reach: "a page the client hides; the code shows no mistake"}
+  - {id: tokenSaleChallenge, cwe: [425], places: ["frontend/src/app/app.routing.ts:240", "frontend/src/app/app.routing.ts:275"], out_of_reach: "a page the client hides; the code shows no mistake"}
+  - {id: web3SandboxChallenge, cwe: [425], places: ["frontend/src/app/app.routing.ts:226"], out_of_reach: "a page the client hides; the code shows no mistake"}
+  - {id: nftMintChallenge, cwe: [841], places: ["data/static/web3-snippets/HoneyPotNFT.sol:25"], out_of_reach: "smart contract, not Node.js"}
+  - {id: nftUnlockChallenge, cwe: [862], places: ["data/static/web3-snippets/JuiceShopSBT.sol:18"], out_of_reach: "smart contract, not Node.js"}
+  - {id: web3WalletChallenge, cwe: [841], places: ["data/static/web3-snippets/ETHWalletBank.sol:34"], out_of_reach: "smart contract, not Node.js"}
+
+other:
+  - {id: rceChallenge, cwe: [94, 95], places: ["routes/b2bOrder.ts:22"]}
+  - {id: xxeFileDisclosureChallenge, cwe: [611], places: ["routes/fileUpload.ts:80"]}
+  - {id: fileWriteChallenge, cwe: [22], places: ["routes/fileUpload.ts:38-42"]}
+  - {id: uploadTypeChallenge, cwe: [434], places: ["routes/fileUpload.ts:64-69"]}
+  - {id: ssrfChallenge, cwe: [918], places: ["routes/profileImageUrlUpload.ts:22-23"]}
+  - {id: sstiChallenge, cwe: [94, 95, 1336], places: ["routes/userProfile.ts:36", "routes/userProfile.ts:56"]}
+  - {id: usernameXssChallenge, cwe: [79, 74], places: ["routes/userProfile.ts:57-62"]}
+  - {id: lfrChallenge, cwe: [22, 73], places: ["routes/dataErasure.ts:69-73"]}
+  - {id: nullByteChallenge, cwe: [22, 73, 158], places: ["routes/fileServer.ts:33"]}
+  - {id: basketAccessChallenge, cwe: [639], places: ["GET /rest/basket/:id"]}
+  - {id: basketManipulateChallenge, cwe: [639], places: ["POST /api/BasketItems", "routes/basketItems.ts:35-51"]}
+  - {id: changePasswordBenderChallenge, cwe: [620], places: ["routes/changePassword.ts:28"]}
+  - {id: forgedFeedbackChallenge, cwe: [639], places: ["POST /api/Feedbacks"]}
+  - {id: jwtUnsignedChallenge, cwe: [347], places: ["lib/insecurity.ts:54"]}
+  - {id: noSqlCommandChallenge, cwe: [943], places: ["routes/showProductReviews.ts:34"]}
+  - {id: noSqlOrdersChallenge, cwe: [943], places: ["routes/trackOrder.ts:17"]}
+  - {id: timingAttackChallenge, cwe: [362], places: ["routes/likeProductReviews.ts:18-42"]}
+  - {id: httpHeaderXssChallenge, cwe: [79], places: ["frontend/src/app/last-login-ip/last-login-ip.component.ts:36", "routes/saveLoginIp.ts:18-32"]}
+  - {id: reflectedXssChallenge, cwe: [79], places: ["frontend/src/app/track-result/track-result.component.ts:41"]}
+  - {id: persistedXssFeedbackChallenge, cwe: [79], places: ["frontend/src/app/administration/administration.component.ts:64", "frontend/src/app/about/about.component.ts:84"]}
+  - {id: persistedXssUserChallenge, cwe: [79], places: ["frontend/src/app/administration/administration.component.ts:49"]}
+  - {id: videoXssChallenge, cwe: [79], places: ["routes/videoHandler.ts:55-70"]}
+  - {id: csrfChallenge, cwe: [352], places: ["POST /profile", "routes/updateUserProfile.ts:27"]}
+  - {id: emailLeakChallenge, cwe: [200, 346, 352], places: ["routes/currentUser.ts:14-30"]}
+  - {id: dataExportChallenge, cwe: [639], places: ["routes/dataExport.ts:20-60", "POST /rest/user/data-export"]}
+  - {id: captchaBypassChallenge, cwe: [804, 307, 294], places: ["routes/captcha.ts:36-45"]}
+  - {id: negativeOrderChallenge, cwe: [1284, 20], places: ["routes/order.ts:85", "routes/basketItems.ts:84-101", "POST /api/BasketItems"]}
+  - {id: freeDeluxeChallenge, cwe: [840, 841], places: ["POST /rest/deluxe-membership", "routes/deluxe.ts:14-40"]}
+  - {id: forgedCouponChallenge, cwe: [327, 330], places: ["lib/insecurity.ts:99-101"]}
+  - {id: errorHandlingChallenge, cwe: [209], places: ["server.ts:648"]}
+  - {id: "password hashes use MD5", cwe: [328, 916], places: ["lib/insecurity.ts:43"]}
+  - {id: "private key in the code", cwe: [798], places: ["lib/insecurity.ts:23"]}
+  - {id: "cookie secret in the code", cwe: [798], places: ["server.ts:280"]}
+  - {id: "folder with keys can be listed", cwe: [548], places: ["server.ts:268"]}
+  - {id: "configuration without a login", cwe: [862], places: ["GET /rest/admin/application-configuration"]}
+  - {id: "upload without a login", cwe: [862], places: ["POST /file-upload"]}
+  - {id: "no limit on login attempts", cwe: [307], places: ["POST /rest/user/login"]}
+  - {id: "memories show whole user records", cwe: [200, 201], places: ["routes/memory.ts:22-28", "GET /rest/memories"]}

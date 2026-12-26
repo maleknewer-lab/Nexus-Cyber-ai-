@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Sequence, Set, Tuple
 
 from modules.routes.base import Snippet
-from modules.routes.js_source import mask
+from modules.routes.js_source import close, mask
 
 _I = re.IGNORECASE
 
@@ -57,6 +57,9 @@ _WRITE = re.compile(
     r"(?P<recv>(?:[\w$]+\??\.)*[\w$]*|\))\s*\.\s*(?:create|createMany|bulkCreate|insert\w*|update|updateOne|updateMany|"
     r"upsert|save|increment|decrement|destroy|delete|deleteOne|deleteMany|findOneAndUpdate|findByIdAndUpdate|"
     r"bulkWrite)\s*(?:<[^()]*>)?\s*\(")
+_ABOUT_MONEY = re.compile(
+    r"amount|balance|price|total|pa(?:y|id)|refund|order|invoice|wallet|credit|voucher|coupon|charge|debit|transfer|"
+    r"withdraw|deposit|checkout|purchase|subscription|transaction|redeem", _I)
 _NOT_DATABASE = re.compile(
     r"hash|hmac|cipher|cache|cookie|session|storage|\bmap|\bset$|params|headers|redis|mail|sms|notif|schema|logger|queue|"
     r"crypto|formdata", _I)
@@ -151,6 +154,7 @@ class Money:
     provider: Optional[Spot] = None      # a payment service is asked to move money
     balance_writes: int = 0
     writes: int = 0                      # writes to the database, balances included
+    writes_money: bool = False           # one of them is about money, as its names say
     ledger: bool = False
     transaction: bool = False
     lock: bool = False
@@ -189,6 +193,9 @@ def read_money(snippets: Sequence[Snippet], before: str, amounts: Set[str]) -> M
             money.provider = money.provider or _spot(s, charge.start())
         writes = [m for m in _WRITE.finditer(code) if not _is_other(code, m)]
         money.writes += len(writes) + len(_SQL_WRITE.findall(s.text))
+        money.writes_money = money.writes_money or bool(_SQL_WRITE.search(s.text)) or any(
+            _ABOUT_MONEY.search(m.group("recv")) or _ABOUT_MONEY.search(code[m.end():close(code, m.end() - 1)])
+            for m in writes)
         money.ledger = money.ledger or any(
             _LEDGER_WRITE.search(line) and _LEDGER.search(re.sub(r"\btransaction\s*(?:[(:,}]|$)", "", line)) for line in s.text.split("\n"))
 
@@ -240,6 +247,8 @@ def _distinct(found: List[Tuple[int, bool]], text: str) -> List[Tuple[int, bool]
 def _is_other(code: str, m: re.Match) -> bool:
     """``hash.update(...)`` and the like do not write to a database; payment services count apart."""
     recv = m.group("recv")
+    if recv and re.search(rf"(?<![\w$.]){re.escape(recv)}\s*\.\s*(?:has|add)\s*\(", code):
+        return True  # a Set or Map in memory
     before = code[max(0, m.start() - 120):m.start()].rsplit(";", 1)[-1] if recv == ")" else recv
     return bool(not recv or _NOT_DATABASE.search(before.split("\n\n")[-1]) or re.match(rf"(?:this\.)?{_SERVICE}", recv, _I))
 

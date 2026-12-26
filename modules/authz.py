@@ -41,12 +41,12 @@ _ADMIN = {"admin", "administrator", "superadmin", "superuser", "backoffice", "st
 _SENSITIVE = {"user", "account", "profile", "customer", "client", "member", "employee", "tenant", "company",
               "payment", "invoice", "billing", "order", "booking", "reservation", "subscription", "transaction",
               "wallet", "card", "refund", "payout", "report", "export", "backup", "document", "upload", "message",
-              "address", "vehicle", "setting", "config", "log", "key", "secret", "token"}
+              "address", "vehicle", "setting", "config", "log", "key", "secret", "token", "metric", "metrics", "actuator"}
 # Meant to work without a login. Compared with the words as written: "contact" is
 # a form, "contacts" is data.
 _PUBLIC = {"login", "signin", "signup", "register", "registration", "logout", "signout", "forgot", "reset",
            "refresh", "csrf", "captcha", "health", "healthz", "ping", "contact", "newsletter", "oauth", "callback",
-           "search", "public"}
+           "search", "public", "feedback", "feedbacks"}
 _ACTIONS = {"approve", "confirm", "pay", "payment", "checkout", "refund", "cancel", "complete", "finish",
             "activate", "publish", "transfer", "withdraw", "redeem", "coupon", "voucher", "checkin", "submit",
             "release", "accept", "reject", "ship", "deliver", "extend", "renew", "upgrade", "subscribe"}

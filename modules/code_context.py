@@ -1,0 +1,221 @@
+"""
+What the code around a finding says about it, for JavaScript and TypeScript.
+
+A semgrep rule sees one place. Whether that place matters can depend on the rest of
+the project, which :class:`CodeContext` looks at:
+
+* :meth:`~CodeContext.sample_reason`: the file is a code sample that no program runs;
+* :meth:`~CodeContext.major_version`: which version of a package the code uses;
+* :meth:`~CodeContext.slash_refused`: a file name was checked for "/" before its use.
+
+Both answer "no" when in doubt, since a "yes" takes a finding out of the open ones.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Set
+
+from modules.routes.js_source import close, mask
+
+log = logging.getLogger("nexus.analysis")
+
+_CODE = {".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx"}
+_NAMES_FILES = _CODE | {".html", ".htm", ".ejs", ".pug", ".hbs", ".vue", ".svelte", ".php", ".yml", ".yaml", ".toml", ".sh"}
+# Settings can name a file to load. Other JSON is data, such as a list of all files.
+_SETTINGS = re.compile(r"(?:package|bower|manifest|[jt]sconfig.*|angular|project|workspace|nodemon|ormconfig|.*config|\..*rc)\.json$", re.I)
+_SKIP_DIRS = {"node_modules", "bower_components", ".git", "dist", "build", "coverage", ".next"}
+_MAX_BYTES = 1_000_000
+
+_LOADS = re.compile(r"\brequire\s*\(|^\s*import\b|\bimport\s*\(|\bfrom\s+['\"]", re.MULTILINE)
+# Scripts of a page share names in ways that show nowhere: bundled by pattern, or
+# defined by a library.
+_IN_BROWSER = re.compile(r"(?<![\w$.])(?:window|document|jQuery|\$|define)\s*[.(]")
+_USED = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\??\.(?![.\d])|\()")
+_NAME = r"(?<![\w$.]){0}(?![\w$])"
+_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "new", "await", "async", "super",
+             "this", "import", "require", "case", "do", "else", "in", "of", "void", "delete", "throw", "yield",
+             "constructor", "get", "set", "static", "instanceof", "with"}
+# Names a file may use without defining them: the language, Node.js, browsers, and
+# libraries that pages load with a <script> tag.
+_GLOBALS = set("""
+Array ArrayBuffer Atomics BigInt Boolean DataView Date Error EvalError Float32Array Float64Array Function Infinity Int16Array
+Int32Array Int8Array Intl JSON Map Math NaN Number Object Promise Proxy RangeError ReferenceError Reflect RegExp Set
+SharedArrayBuffer String Symbol SyntaxError TypeError URIError Uint16Array Uint32Array Uint8Array WeakMap WeakRef WeakSet
+decodeURI decodeURIComponent encodeURI encodeURIComponent escape eval globalThis isFinite isNaN parseFloat parseInt undefined unescape
+Buffer URL URLSearchParams __dirname __filename clearImmediate clearInterval clearTimeout console exports global module process
+queueMicrotask setImmediate setInterval setTimeout structuredClone performance fetch Headers Request Response FormData Blob File
+AbortController AbortSignal TextDecoder TextEncoder WebSocket crypto
+window document navigator location history localStorage sessionStorage self parent top frames alert confirm prompt atob btoa
+addEventListener removeEventListener dispatchEvent postMessage getComputedStyle matchMedia requestAnimationFrame caches clients
+cancelAnimationFrame Audio Event CustomEvent Image Node NodeList Element HTMLElement XMLHttpRequest FileReader Worker DOMParser
+MutationObserver IntersectionObserver ResizeObserver Notification indexedDB screen customElements importScripts registerPlugin
+$ jQuery _ angular Vue React ReactDOM Backbone Ember moment dayjs axios io d3 L google firebase bootstrap Stripe paypal grecaptcha
+hcaptcha gapi FB Chart Swal toastr Handlebars Mustache marked DOMPurify CKEDITOR tinymce ace monaco chrome browser wp gtag ga
+define describe it test expect beforeEach afterEach beforeAll afterAll before after context jest vi xit xdescribe fit fdescribe cy Cypress jasmine sinon chai
+assert browser element by protractor db rs sh print artifacts contract web3 ethers hre task pm http NodeJS Express JSX
+""".split()) - {"db"}
+
+
+class CodeContext:
+    """Looks at one project. Files are read when first needed, and once."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._masked: Dict[Path, tuple] = {}
+        self._index: Optional[tuple] = None
+        self._folders: Dict[Path, bool] = {}
+
+    # ---- samples --------------------------------------------------------
+
+    def sample_reason(self, rel: str) -> Optional[str]:
+        """
+        Why the file cannot be part of the program, None if it can.
+
+        A module has to define or import what it uses. A file that does neither, that
+        nothing in the project names, and whose missing names no plain script defines,
+        fails on its first line. A folder made of such files holds samples.
+        """
+        path = self.root / rel
+        if path.suffix.lower() not in _CODE or self._read(path) is None or self._named_elsewhere(path):
+            return None
+        missing = self._missing(path)
+        if missing:
+            return f"code sample: nothing loads this file, and it never defines {', '.join(missing[:3])}"
+        if self._folder_of_samples(path.parent):
+            return "code sample: nothing loads this file, and the files next to it cannot run"
+        return None
+
+    def _named_elsewhere(self, path: Path) -> bool:
+        # Any mention counts, in a comment or a list of files too.
+        return bool(self._project()[0].get(path.stem, set()) - {path})
+
+    def _missing(self, path: Path) -> List[str]:
+        """Names the file uses and never defines; none if it could get them in a way not seen here."""
+        read = self._read(path)
+        if read is None or _LOADS.search(read[1]):
+            return []
+        code = read[0]
+        if _IN_BROWSER.search(code):
+            return []
+        found = []
+        for name in dict.fromkeys(m.group(1) for m in _USED.finditer(code)):
+            if name in _GLOBALS or name in _KEYWORDS or name in self._project()[1]:
+                continue
+            # Defined if it stands anywhere else than before a "." or a call. A method
+            # "name (...) {" is a definition as well.
+            uses = 0
+            for m in re.finditer(_NAME.format(re.escape(name)), code):
+                after = re.match(r"\s*(\??\.(?![.\d])|\()", code[m.end():m.end() + 40])
+                if after is None or re.search(r"\b(?:function|class)\s*\*?\s*$", code[max(0, m.start() - 20):m.start()]):
+                    break
+                if after.group(1) == "(":
+                    end = close(code, m.end() + after.end() - 1)
+                    if re.match(r"\)\s*(?::[^;{}()=]+)?\{", code[end:end + 120]):
+                        break
+                uses += 1
+            else:
+                if uses:
+                    found.append(name)
+        return found
+
+    def _folder_of_samples(self, folder: Path) -> bool:
+        if folder not in self._folders:
+            files = [p for p in folder.iterdir() if p.suffix.lower() in _CODE and p.is_file()]
+            samples = sum(1 for p in files if not self._named_elsewhere(p) and self._missing(p))
+            # A folder of a program has none, so a quarter is plenty.
+            self._folders[folder] = samples >= 3 and samples * 4 >= len(files)
+        return self._folders[folder]
+
+    def _project(self) -> tuple:
+        """(word -> files that contain it, names that plain scripts and ``global.x =`` define for others)."""
+        if self._index is None:
+            words: Dict[str, Set[Path]] = {}
+            shared: Set[str] = set()
+            for path in self._files():
+                try:
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for word in set(re.findall(r"[\w$-]+(?:\.[\w$-]+)*", text)):
+                    # "shop.controller" and "shop.controller.js" both name shop.controller.js
+                    for form in {word, word.rsplit(".", 1)[0]}:
+                        words.setdefault(form, set()).add(path)
+                if path.suffix.lower() in _CODE:
+                    shared |= set(re.findall(r"\b(?:global|globalThis|window|self)\.([\w$]+)\s*=(?!=)", text))
+                    if not _LOADS.search(text) and not re.search(r"^\s*export\b|\bmodule\.exports\b", text, re.MULTILINE):
+                        shared |= set(re.findall(r"^(?:var|let|const|function|class)\s+([\w$]+)", text, re.MULTILINE))
+                shared |= set(re.findall(r"\bdeclare\s+(?:global|var|let|const|function|class|namespace)\s+([\w$]+)", text))
+            self._index = (words, shared)
+        return self._index
+
+    def _files(self) -> List[Path]:
+        out, folders = [], [self.root]
+        while folders:
+            try:
+                entries = list(folders.pop().iterdir())
+            except OSError:
+                continue
+            for p in entries:
+                if p.is_symlink():
+                    continue
+                if p.is_dir():
+                    if p.name not in _SKIP_DIRS:
+                        folders.append(p)
+                elif (p.suffix.lower() in _NAMES_FILES or _SETTINGS.match(p.name)) and p.stat().st_size <= _MAX_BYTES:
+                    out.append(p)
+        return out
+
+    def _read(self, path: Path) -> Optional[tuple]:
+        if path not in self._masked:
+            try:
+                self._masked[path] = mask(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                self._masked[path] = None
+        return self._masked[path]
+
+    # ---- packages -----------------------------------------------------------
+
+    def major_version(self, rel: str, package: str) -> Optional[int]:
+        """The lowest major version that package.json allows for a file, None if it does not say."""
+        for folder in (self.root / rel).parents:
+            try:
+                manifest = json.loads((folder / "package.json").read_text(encoding="utf-8", errors="replace"))
+                wanted = {**manifest.get("devDependencies", {}), **manifest.get("dependencies", {})}.get(package)
+            except (OSError, ValueError, AttributeError, TypeError):
+                wanted = None
+            if wanted:
+                version = re.match(r"(?:\^|~|=|v|>=)?\s*(\d+)(?:\.[\dx*]+)*(?:-[\w.]+)?$", str(wanted).strip())
+                return int(version.group(1)) if version else None
+            if folder == self.root:
+                break
+        return None
+
+    # ---- checks before a use ----------------------------------------------
+
+    def slash_refused(self, rel: str, line: int) -> bool:
+        """
+        The only variable in the path on this line was refused when it contained "/":
+        ``if (!name.includes('/')) { sendFile(resolve('files', name)) }``.
+        """
+        read = self._read(self.root / rel)
+        if read is None:
+            return False
+        code, text = read
+        starts = [0, *(m.end() for m in re.finditer("\n", code))]
+        if not 0 < line <= len(starts):
+            return False
+        at = starts[line - 1]
+        used = code[at:code.find("\n", at) if "\n" in code[at:] else len(code)]
+        names = set(re.findall(r"(?<![\w$.])[a-z_$][\w$]*", used)) - {
+            "res", "response", "reply", "path", "fs", "return", "await", "resolve", "join", "__dirname", "process"}
+        if len(names) != 1:
+            return False
+        name = re.escape(names.pop())
+        for m in re.finditer(rf"\bif\s*\(\s*!\s*{name}\.includes\(\s*(['\"])/\1\s*\)\s*\)\s*\{{", text[:at]):
+            if close(code, m.end() - 1) > at:
+                return not re.search(rf"(?<![\w$.]){name}\s*=(?!=)", code[m.end():at])
+        return False

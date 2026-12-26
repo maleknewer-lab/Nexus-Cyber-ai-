@@ -210,3 +210,42 @@ def test_npm_audit_failure_is_reported_not_raised(monkeypatch, tmp_path):
     findings = module.run(scope.targets["app"], scope)
     assert findings[0].title == "npm audit failed"
     assert "registry unreachable" in findings[0].description
+
+
+def test_development_packages_are_marked(monkeypatch, tmp_path):
+    lock = {"packages": {"node_modules/vitest": {"dev": True}, "node_modules/sanitize-html": {},
+                         "node_modules/vitest/node_modules/sanitize-html": {"dev": True}, "node_modules/maybe": {"devOptional": True}}}
+    (tmp_path / "package.json").write_text("{}")
+    (tmp_path / "package-lock.json").write_text(json.dumps(lock))
+
+    def vuln(name, *nodes):
+        return {"nodes": list(nodes), "via": [{"name": name, "title": "t", "severity": "high",
+                                                "url": f"https://github.com/advisories/GHSA-{name}"}]}
+
+    report = {"vulnerabilities": {
+        "vitest": vuln("vitest", "node_modules/vitest"),
+        # Installed twice, once for production.
+        "sanitize-html": vuln("sanitize-html", "node_modules/sanitize-html", "node_modules/vitest/node_modules/sanitize-html"),
+        "maybe": vuln("maybe", "node_modules/maybe"),
+        "unknown": vuln("unknown", "node_modules/unknown"),
+    }}
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, json.dumps(report), ""))
+    findings = parse_npm_audit_json(ScaModule()._run_npm_audit(tmp_path), make_scope().targets["app"])
+    assert {f.evidence["package"]: f.evidence["used_in"] for f in findings} == {
+        "vitest": "development", "sanitize-html": "production", "maybe": "production", "unknown": None}
+    assert [f.evidence["package"] for f in findings if sca_mod.DEV_TAG in f.tags] == ["vitest"]
+
+
+def test_production_wins_when_a_package_is_used_for_both():
+    def osv(groups):
+        data = json.loads(json.dumps(OSV))
+        if groups:
+            data["results"][0]["packages"][0]["dependency_groups"] = groups
+        return parse_osv_json(data, make_scope().targets["app"])[:1]
+
+    assert osv(["dev"])[0].evidence["used_in"] == "development"
+    assert osv(["dev", "optional"])[0].evidence["used_in"] == "production"
+    for pair in ((["dev"], None), (None, ["dev"])):
+        merged = merge_duplicates([f for groups in pair for f in osv(groups)])
+        assert len(merged) == 1
+        assert merged[0].evidence["used_in"] == "production" and sca_mod.DEV_TAG not in merged[0].tags

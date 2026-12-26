@@ -6,9 +6,10 @@ the project, which :class:`CodeContext` looks at:
 
 * :meth:`~CodeContext.sample_reason`: the file is a code sample that no program runs;
 * :meth:`~CodeContext.major_version`: which version of a package the code uses;
+* :meth:`~CodeContext.html_fixed`: no user can write any part of the HTML given to React;
 * :meth:`~CodeContext.slash_refused`: a file name was checked for "/" before its use.
 
-Both answer "no" when in doubt, since a "yes" takes a finding out of the open ones.
+All answer "no" when in doubt, since a "yes" takes a finding out of the open ones.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
+from modules.html_values import HtmlValues
 from modules.routes.js_source import close, mask
 
 log = logging.getLogger("nexus.analysis")
@@ -68,6 +70,7 @@ class CodeContext:
         self._masked: Dict[Path, tuple] = {}
         self._index: Optional[tuple] = None
         self._folders: Dict[Path, bool] = {}
+        self._html: Optional[HtmlValues] = None
 
     # ---- samples --------------------------------------------------------
 
@@ -193,6 +196,13 @@ class CodeContext:
             if folder == self.root:
                 break
         return None
+
+    # ---- HTML ---------------------------------------------------------------
+
+    def html_fixed(self, rel: str, line: int) -> bool:
+        if self._html is None:
+            self._html = HtmlValues(self.root)
+        return self._html.fixed(rel, line)
 
     # ---- checks before a use ----------------------------------------------
 

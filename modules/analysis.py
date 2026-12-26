@@ -45,6 +45,7 @@ _DEFAULT_SUPPRESS_PATHS = (
 # what only the registry rule reports is one of those.
 _REFINED = {"express-check-directory-listing": "nexus-directory-listing"}
 _BUNDLED_PREFIX = "nexus-"
+_REACT_HTML = {"nexus-xss-react-html", "react-dangerouslysetinnerhtml"}
 
 # Rough CVSS 3.1 base-score anchors per qualitative severity (approximate).
 _CVSS_BY_SEVERITY = {
@@ -145,6 +146,8 @@ class AnalysisLayer:
                 r"\b(?:yaml|jsyaml)\.load\(", str(f.evidence.get("code"))):
             if (context.major_version(f.evidence["path"], "js-yaml") or 0) >= 4:
                 reason = "js-yaml 4 and later load plain data only"
+        if not reason and short in _REACT_HTML and context.html_fixed(f.evidence["path"], int(line)):
+            reason = "the inserted HTML is fixed text, or only values that a strict pattern or type allows"
         if reason:
             f.status = FindingStatus.FALSE_POSITIVE
             f.evidence["suppressed_reason"] = reason

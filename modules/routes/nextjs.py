@@ -37,7 +37,7 @@ _PATH_CONDITION = re.compile(r"pathname|createRouteMatcher|\bauthorized\b")
 _RPC = re.compile(r"trpc|graphql", re.IGNORECASE)
 
 
-class _NextProject(Project):
+class NextProject(Project):
     extensions = (*EXTENSIONS, ".tsx", ".jsx")
 
     def skips(self, folder: Path) -> bool:
@@ -70,7 +70,7 @@ class NextReader(RouteReader):
         out = RouteMap()
         if not apps:
             return out
-        project = _NextProject(root)
+        project = NextProject(root)
         gates = {app: _gate(project, app) for app in apps}
         for path in sorted(project._paths):
             f = project.file(path)
@@ -388,7 +388,7 @@ def _actions(f: SourceFile) -> List[Route]:
 
 # ---- middleware.ts / proxy.ts --------------------------------------------------------
 
-def _gate(project: _NextProject, app: Path) -> Optional[_Gate]:
+def _gate(project: NextProject, app: Path) -> Optional[_Gate]:
     for folder in (app, app / "src"):
         for stem in ("proxy", "middleware"):
             for ext in project.extensions:

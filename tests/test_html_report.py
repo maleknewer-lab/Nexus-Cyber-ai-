@@ -69,6 +69,16 @@ def test_changes_false_positives_and_gaps():
     assert '<strong class="sev-high">2</strong>' in page  # the false positive is not counted
 
 
+def test_development_packages_come_last_and_are_counted():
+    a06 = OwaspCategory.A06_VULNERABLE_COMPONENTS
+    page = render(scan(mk("test-tool", sev=Severity.CRITICAL, owasp=a06, tags=["sca", "dev-dependency"]),
+                       mk("web-library", owasp=a06, tags=["sca"])))
+    assert re.findall(r'class="title">([^<]+)', page) == ["web-library", "test-tool"]
+    assert page.count("للتطوير فقط</span>") == 1
+    assert "منها 1 في مكتبات للتطوير فقط" in page
+    assert "للتطوير فقط" not in render(scan(mk("web-library", owasp=a06, tags=["sca"])))
+
+
 def test_empty_scan_renders():
     assert "لم تُسجَّل نتائج مفتوحة" in render(scan())
 

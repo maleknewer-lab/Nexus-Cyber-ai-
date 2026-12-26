@@ -43,12 +43,16 @@ base, custom rules and assisted authorization testing from the roadmap:
   known false positives (vendored/generated/test paths, user-listed rule ids) by
   marking them `false_positive`, and assigns a rough CVSS score. Two semgrep rules that
   see one weakness on one line become one finding. `modules/code_context.py` looks at the
-  rest of the project: code samples that no program runs do not count. Conservative:
+  rest of the project: code samples that no program runs do not count, and neither does
+  HTML given to React when every piece of it is fixed or strictly checked
+  (`modules/html_values.py`). Conservative:
   never deletes a finding, and says why one was suppressed.
 - **SCA module** (`modules/sca.py`) — dependency scanning for OWASP **A06**:
   `npm audit` per `package.json` (run on a temp copy; a lockfile is generated
   there with `--ignore-scripts` if the project has none) and `osv-scanner`.
   Advisories reported by both tools are merged.
+  Packages that the lockfile installs for development only are marked and listed
+  last; their severity stays as it is.
 - **DAST module** (`modules/dast.py`) — **OWASP ZAP** packaged scans (local
   scripts or the official Docker image) and **nuclei** against the target's
   authorized `urls`. Every base URL is re-authorized before a scan and any

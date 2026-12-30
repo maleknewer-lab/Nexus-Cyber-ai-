@@ -34,6 +34,9 @@ class Module(abc.ABC):
 
     def __init__(self, options: dict | None = None) -> None:
         self.options = options or {}
+        #: What each external tool did for the current target, for the report: ``tool``,
+        #: ``url``, ``findings`` and any counts. The orchestrator empties it per target.
+        self.runs: List[dict] = []
         self.log = logging.getLogger(f"nexus.{self.name}")
 
     def supports(self, target: Target) -> bool:

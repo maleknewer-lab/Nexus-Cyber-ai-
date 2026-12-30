@@ -211,6 +211,9 @@ def main(argv=None) -> int:
         print("--run-poc ignored because --no-poc disabled PoC generation.", file=sys.stderr)
 
     print(reporter.summary(results))
+    for runs in orchestrator.tool_runs.values():
+        for run in runs:
+            print("  " + ", ".join(f"{key}: {value}" for key, value in run.items()))
     if args.report:
         path = reporter.write_json(results, args.report)
         print(f"\nJSON report written to {path}")
@@ -218,6 +221,7 @@ def main(argv=None) -> int:
     record.finished_at = utc_now()
     record.results = results
     record.coverage, record.failed_steps = orchestrator.coverage, orchestrator.failed
+    record.tool_runs = orchestrator.tool_runs
     history = ScanHistory(args.data_dir)
     if not args.no_history:
         try:

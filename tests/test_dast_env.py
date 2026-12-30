@@ -80,12 +80,16 @@ def test_programs_not_installed(monkeypatch):
 TV = "[\x1b[34mINF\x1b[0m] Public nuclei-templates version: {}(/home/u/nuclei-templates)\n"
 
 
-def test_nuclei_templates(tools):
+def test_nuclei_templates(tools, monkeypatch):
     tools.answers = {"-templates-version": (0, "", TV.format("v10.2.0 "))}
     assert dast_env.check_nuclei().state == "ok"
     tools.answers = {"-templates-version": (0, "", TV.format(" "))}
     check = dast_env.check_nuclei()
-    assert check.code == "nuclei_templates_missing" and "-update-templates" in check.command
+    assert check.code == "nuclei_templates_missing"
+    # Not nuclei's own download: it gives up after 30 seconds.
+    assert check.command.startswith("git clone") and '"/home/u/nuclei-templates"' in check.command
+    monkeypatch.setattr(dast_env.shutil, "which", lambda n: None if n == "git" else "/x/" + n)
+    assert "-update-templates" in dast_env.check_nuclei().command
     assert dast_env.check_nuclei(own_templates=True).state == "ok"
 
 
@@ -100,7 +104,21 @@ def test_nuclei_templates_without_recorded_version(tools, tmp_path):
     (folder / "README.md").write_text("x")
     check = dast_env.check_nuclei()
     assert (check.state, check.code) == ("warn", "nuclei_templates_unfinished")
-    assert check.detail == f"1 templates in {folder}"
+    assert check.detail == f"1 templates in {folder}, an unknown number missing"
+
+    # A complete "git clone" records no version either, and nothing is wrong with it.
+    (folder / "templates-checksum.txt").write_text("README.md:1\nhttp/a.yaml:2\n")
+    git = folder / ".git"
+    git.mkdir()
+    (git / "HEAD").write_text("e7a2\n")
+    (git / "packed-refs").write_text("# pack-refs with: peeled\ne7a2 refs/tags/v10.5.4\n")
+    check = dast_env.check_nuclei()
+    assert (check.state, check.detail) == ("ok", "1 templates v10.5.4")
+
+    (folder / "templates-checksum.txt").write_text("http/a.yaml:2\nhttp/gone.yaml:3\n")
+    check = dast_env.check_nuclei()
+    assert check.state == "warn" and check.detail.endswith("1 missing")
+    assert check.command == f'git -C "{folder}" checkout HEAD -- .'
 
 
 def test_nuclei_that_does_not_start(tools, monkeypatch):

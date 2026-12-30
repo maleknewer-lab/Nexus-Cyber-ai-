@@ -139,9 +139,15 @@ To prepare DAST, start Docker Desktop, then in PowerShell in the project folder:
 mkdir -Force tools
 Invoke-WebRequest https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_windows_amd64.zip -OutFile tools\nuclei.zip
 Expand-Archive tools\nuclei.zip tools -Force
-.\tools\nuclei.exe -update-templates
+git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git "$HOME\nuclei-templates"
 docker pull ghcr.io/zaproxy/zaproxy:stable
 ```
+
+(`nuclei -update-templates` also gets the templates, but it gives up after 30 seconds
+and still ends with exit code 0. To update a clone: `git -C "$HOME\nuclei-templates" pull`.)
+
+The report says how many templates nuclei loaded and how many requests it sent. If it
+loaded none, sent none, or most requests failed, that is listed as not checked.
 
 Before a scan with DAST, the page checks Docker, the ZAP image, nuclei with its
 templates, and that each target answers. If something is missing, it says what to do

@@ -16,7 +16,7 @@ from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from modules import dast as dast_mod
 from modules import dast_env
-from modules.dast import DastModule, parse_nuclei_jsonl, parse_zap_json
+from modules.dast import DastModule, NucleiRun, parse_nuclei_jsonl, parse_zap_json
 
 
 @pytest.fixture
@@ -143,6 +143,10 @@ def test_zap_confidence_zero_is_false_positive():
     assert ts.status == FindingStatus.FALSE_POSITIVE
 
 
+STATS = {"templates": 13000, "requests": 9000, "errors": 40}
+NUCLEI_RUN = NucleiRun(NUCLEI_LINES, STATS)
+
+
 def test_nuclei_maps_and_filters():
     scope = make_scope()
     findings = parse_nuclei_jsonl(NUCLEI_LINES, scope.targets["app"], scope)
@@ -169,7 +173,7 @@ def test_module_runs_both_tools_with_mocks(monkeypatch, tools_ready):
     calls = []
     monkeypatch.setattr(dast_mod.shutil, "which", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(module, "_run_zap", lambda url, active: calls.append(("zap", url, active)) or ZAP_REPORT)
-    monkeypatch.setattr(module, "_run_nuclei", lambda url: calls.append(("nuclei", url)) or NUCLEI_LINES)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: calls.append(("nuclei", url)) or NUCLEI_RUN)
 
     findings = module.run(scope.targets["app"], scope)
     assert ("zap", "http://127.0.0.1:3000", False) in calls
@@ -282,7 +286,7 @@ def test_only_loopback_urls_are_rewritten_for_docker_desktop():
 def test_target_that_went_down_is_not_a_clean_scan(monkeypatch, tools_ready):
     scope = make_scope()
     module = DastModule({"tools": ["nuclei"]})
-    monkeypatch.setattr(module, "_run_nuclei", lambda url: [])
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NucleiRun([], STATS))
     assert module.run(scope.targets["app"], scope) == []
     answers = iter([True, False])
     monkeypatch.setattr(module, "_answers", lambda url: next(answers))
@@ -308,7 +312,7 @@ def test_stopped_docker_is_named_and_nuclei_still_runs(monkeypatch, tools_ready)
     monkeypatch.setattr(dast_env, "check_docker",
                         lambda image: dast_env.Check("zap", "fail", "docker_stopped", "npipe"))
     monkeypatch.setattr(dast_mod, "run_tool", lambda *a, **kw: pytest.fail("no container"))
-    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_RUN)
     findings = module.run(scope.targets["app"], scope)
     assert findings[0].title == "ZAP did not run: Docker is not ready"
     assert "Start Docker Desktop" in findings[0].description
@@ -365,7 +369,7 @@ def test_incomplete_templates_still_scan_but_are_reported(monkeypatch, tools_rea
     module = DastModule({"tools": ["nuclei"]})
     monkeypatch.setattr(dast_env, "check_nuclei",
                         lambda **kw: dast_env.Check("nuclei", "warn", "nuclei_templates_unfinished"))
-    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_RUN)
     findings = module.run(scope.targets["app"], scope)
     assert findings[0].title == "nuclei ran with incomplete templates" and len(findings) == 4
 
@@ -373,7 +377,9 @@ def test_incomplete_templates_still_scan_but_are_reported(monkeypatch, tools_rea
 def test_nuclei_command_is_safe_by_default():
     cmd = DastModule()._nuclei_command("http://127.0.0.1:3000")
     assert "-no-interactsh" in cmd
-    assert set(cmd[cmd.index("-etags") + 1].split(",")) == {"dos", "osint", "token-spray", "creds-stuffing"}
+    assert set(cmd[cmd.index("-etags") + 1].split(",")) >= {
+        "dos", "osint", "token-spray", "creds-stuffing", "fuzz", "bruteforce", "local"}
+    assert "-silent" not in cmd and "-stats-json" in cmd and "-no-stdin" in cmd
     assert "-no-mhe" in cmd  # or errors of single templates end the scan with no results
     assert cmd[cmd.index("-u") + 1] == "http://127.0.0.1:3000"
 
@@ -382,6 +388,66 @@ def test_orchestrator_runs_dast_for_web_target(monkeypatch, tools_ready):
     scope = make_scope()
     module = DastModule({"tools": ["nuclei"]})
     monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/" + n)
-    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_RUN)
     results = Orchestrator(scope, [module]).run(["app"])
     assert len(results["app"]) == 3
+
+
+# ---- what nuclei really did ----------------------------------------------
+
+# Printed by nuclei 3.11.1 on stderr (the numbers of the second one are made up).
+NOTHING_STATS = ('{"duration":"0:00:00","errors":"0","hosts":"n/a","matched":"0","percent":"9223372036854775808",'
+                 '"requests":"0","rps":"9223372036854775808","startedAt":"0001-01-01T00:00:00Z",'
+                 '"templates":"n/a","total":"0"}\n')
+GOOD_STATS = ('{"duration":"0:01:00","errors":"3","hosts":"1","templates":"13131","requests":"50","total":"9000"}\n'
+              '[WRN] [x] Could not execute step\n'
+              '{"duration":"0:12:00","errors":"40","hosts":"1","templates":"13131","requests":"8900","total":"9000"}\n'
+              '[INF] Scan completed in 12m. No results found.\n')
+NO_TEMPLATES = "[ERR] Could not read nuclei-ignore file: x\n" + NOTHING_STATS + (
+    "[INF] Scan completed in 1ms. No results found.\n"
+    "[FTL] Could not run nuclei: no templates provided for scan\n")
+
+
+def scan_nuclei(monkeypatch, code=0, out="", err="", raises=None):
+    def run(cmd, **kwargs):
+        if raises:
+            raise raises
+        return subprocess.CompletedProcess(cmd, code, out, err)
+    monkeypatch.setattr(dast_mod, "run_tool", run)
+    monkeypatch.setattr(DastModule, "_answers", lambda self, url: True)
+    scope = make_scope()
+    orchestrator = Orchestrator(scope, [DastModule({"tools": ["nuclei"]})])
+    findings = orchestrator.run(["app"])["app"]
+    notes = [f for f in findings if "diagnostic" in f.tags]
+    return notes, len(findings) - len(notes), orchestrator
+
+
+def test_real_zero_is_recorded_with_its_counts(monkeypatch, tools_ready):
+    notes, found, orchestrator = scan_nuclei(monkeypatch, err=GOOD_STATS)
+    assert (notes, found) == ([], 0)
+    assert orchestrator.tool_runs == {"app": [{
+        "tool": "nuclei", "url": "http://127.0.0.1:3000", "findings": 0,
+        "templates": 13131, "requests": 8900, "errors": 40}]}
+    assert "nuclei" in orchestrator.coverage["app"]
+
+
+@pytest.mark.parametrize("code,err,title,text", [
+    (1, NO_TEMPLATES, "nuclei did not finish", "no templates provided for scan"),
+    (0, NOTHING_STATS, "nuclei checked nothing", "0 templates"),
+    (0, "", "nuclei did not say what it checked", ""),
+    (0, GOOD_STATS.replace('"errors":"40"', '"errors":"8000"'), "Most nuclei requests failed", "8000 of 8900"),
+])
+def test_empty_result_that_is_no_real_zero(monkeypatch, tools_ready, code, err, title, text):
+    (note,), found, orchestrator = scan_nuclei(monkeypatch, code=code, err=err)
+    assert note.title == title and text in note.description and found == 0
+    assert "nuclei" not in orchestrator.coverage["app"]  # so nothing counts as fixed
+
+
+def test_findings_before_a_crash_or_timeout_are_kept(monkeypatch, tools_ready):
+    out = "\n".join(NUCLEI_LINES)
+    (note,), found, _ = scan_nuclei(monkeypatch, code=2, out=out, err="panic: out of memory\n")
+    assert found == 3 and "out of memory" in note.description
+    # Bytes, as Python hands them over on Linux.
+    late = subprocess.TimeoutExpired("nuclei", 3600, output=out.encode(), stderr=GOOD_STATS.encode())
+    (note,), found, _ = scan_nuclei(monkeypatch, raises=late)
+    assert found == 3 and "3600 seconds" in note.description and "13131 templates" in note.description

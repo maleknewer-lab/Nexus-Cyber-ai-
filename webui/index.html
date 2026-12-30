@@ -167,6 +167,7 @@ summary { cursor: pointer; margin-top: 14px; }
       <div id="changes" class="changes" hidden></div>
     </div>
     <div id="results-error" class="notice error" role="alert" hidden></div>
+    <ul id="tool-runs" class="muted" hidden></ul>
     <div id="gaps" class="notice warn" hidden></div>
     <div class="row filters actions">
       <span id="severities" class="row"></span>
@@ -312,7 +313,7 @@ const CHECK_AR = {
   nuclei_missing: "لم يُعثر على nuclei. نزّله من github.com/projectdiscovery/nuclei/releases وضع nuclei.exe في مجلد tools داخل مجلد المشروع.",
   nuclei_error: "nuclei موجود لكنه لا يعمل.",
   nuclei_templates_missing: "nuclei بلا قوالب فحص. نزّلها مرة واحدة بهذا الأمر:",
-  nuclei_templates_unfinished: "توجد قوالب nuclei لكن آخر تنزيل لها لم يكتمل، فقد تنقص بعض الفحوص. سيعمل الفحص بالموجود، والأفضل إعادة التنزيل وقراءة آخر الأسطر:",
+  nuclei_templates_unfinished: "بعض قوالب nuclei ناقصة، فلن تعمل بعض الفحوص. سيعمل الفحص بالموجود، ولإكمالها نفّذ هذا الأمر:",
   no_urls: "لا يوجد urls لهذا الهدف في ملف النطاق.",
   target_down: "لا يوجد ردّ من هذا العنوان. شغّل التطبيق ثم أعد التحقق.",
 };
@@ -457,6 +458,13 @@ function showResults(keepFilters) {
   $("gaps").replaceChildren("أجزاء لم تُفحص، فغياب النتائج فيها لا يعني أنها سليمة:",
     el("ul", {}, ...lines.map(l => el("li", { textContent: l, dir: "auto" }))));
 
+  const runs = Object.values(scan.tool_runs || {}).flat();
+  $("tool-runs").hidden = !runs.length;
+  $("tool-runs").replaceChildren(...runs.map(r => el("li", {},
+    el("span", { className: "ltr", textContent: r.tool }), " على ",
+    el("span", { className: "ltr", textContent: r.url }),
+    `: ${"templates" in r ? `${r.templates} قالباً مُحمَّلاً، ${r.requests} طلباً (${r.errors} منها فشل)، ` : ""}${r.findings} نتيجة`)));
+
   $("base").replaceChildren(el("option", { value: "none", textContent: "دون مقارنة" }),
     ...scans.filter(s => s.id !== scan.id && s.started_at < scan.started_at).map(s =>
       el("option", { value: s.id, textContent: `${when(s.started_at)} (${s.targets.join("، ")})` })));
@@ -581,7 +589,8 @@ function findingRow(f) {
     el("td", {}, el("span", { className: "ltr", textContent: f.owasp_category === "UNMAPPED" ? "غير مصنّفة" : f.owasp_category })),
     el("td", {}, el("span", { className: "ltr", textContent: f.location || "" })),
     el("td", {}, el("span", { className: "ltr", textContent: f.target })),
-    el("td", { textContent: f.source_module.toUpperCase() }));
+    el("td", {}, f.source_module.toUpperCase(),
+      f.source_module === "dast" && f.evidence.tool ? el("div", { className: "muted ltr", textContent: f.evidence.tool }) : null));
   let detail = null;
   button.onclick = () => {
     if (detail) { detail.remove(); detail = null; }

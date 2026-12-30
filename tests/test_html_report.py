@@ -137,3 +137,16 @@ def test_verification_badge_rendered():
                         "warning": "w", "summary": "s", "expected": "e", "run": None}
     page2 = render(scan(g))
     assert "<strong>التحقق:</strong>" not in page2
+
+
+def test_report_says_what_the_dast_tools_did(tmp_path):
+    record = scan(mk("a"), tool_runs={"app": [
+        {"tool": "zap", "url": "http://127.0.0.1:3000", "findings": 12},
+        {"tool": "nuclei", "url": "http://127.0.0.1:3000", "findings": 0,
+         "templates": 13131, "requests": 8900, "errors": 40}]})
+    history = ScanHistory(tmp_path)
+    history.save(record)
+    page = " ".join(render(history.load(record.id)).split())
+    assert "13131 قالباً مُحمَّلاً، 8900 طلباً (40 منها فشل)، 0 نتيجة" in page
+    assert "12 نتيجة" in page
+    assert "ما نفّذته أدوات" not in render(scan(mk("a")))  # a scan from before this was recorded

@@ -41,7 +41,8 @@ class Orchestrator:
 
     ``coverage`` records, per target, which tools really ran and with what reach
     (see :meth:`core.module_base.Module.coverage`); ``failed`` lists the modules
-    that crashed, as ``"target: MODULE"``.
+    that crashed, as ``"target: MODULE"``. ``tool_runs`` holds, per target, what the
+    tools say they did (:attr:`core.module_base.Module.runs`).
     """
 
     def __init__(
@@ -56,6 +57,7 @@ class Orchestrator:
         self.analysis = analysis
         self.coverage: Dict[str, Dict[str, List[str]]] = {}
         self.failed: List[str] = []
+        self.tool_runs: Dict[str, List[dict]] = {}
         self._progress = on_progress or (lambda target, module, state, count: None)
 
     def run_target(self, target_name: str) -> List[Finding]:
@@ -83,6 +85,7 @@ class Orchestrator:
                 continue
             log.info("Running module %r against %r", module.name, target.name)
             self._progress(target.name, module.name, "running", 0)
+            module.runs = []
             try:
                 module_findings = module.run(target, self.scope)
             except ScopeError:
@@ -96,6 +99,8 @@ class Orchestrator:
             log.info("Module %r produced %d finding(s)", module.name, len(module_findings))
             self._progress(target.name, module.name, "done", len(module_findings))
             findings.extend(module_findings)
+            if module.runs:
+                self.tool_runs.setdefault(target.name, []).extend(module.runs)
             coverage.update(_covered(module, target, module_findings))
 
         if self.analysis is not None:

@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Optional
 
 from core.proc import run_tool
@@ -37,9 +38,9 @@ _MESSAGES = {
                       "this project, or in a folder that is on PATH.",
     "nuclei_error": "nuclei is installed but does not start.",
     "nuclei_templates_missing": "nuclei has no templates, so it has nothing to check. Download them once.",
-    "nuclei_templates_unfinished": "nuclei has templates but recorded no version for them, so their last "
-                                   "download did not finish and some checks may be missing. The scan "
-                                   "uses those that are there. Download them again and read its last lines.",
+    "nuclei_templates_unfinished": "Some nuclei templates are missing, so some checks do not run. The scan "
+                                   "uses those that are there. Get the missing ones: nuclei's own download "
+                                   "gives up after 30 seconds, git does not.",
     "no_urls": "The target has no `urls` in the scope file, so there is nothing to scan.",
     "target_down": "The target does not answer. Start the application, then scan again.",
 }
@@ -119,6 +120,48 @@ def _count_templates(folder: str) -> int:
                for _, _, files in os.walk(folder) for name in files)
 
 
+def _missing_templates(folder: str) -> Optional[int]:
+    """How many files of the release are not there; ``None`` if that cannot be told."""
+    try:
+        # Part of every release: one "path:sha1" line per file.
+        lines = (Path(folder) / "templates-checksum.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    paths = [line.rpartition(":")[0] for line in lines if ":" in line]
+    if not paths:
+        return None
+    # README.md and names with a leading dot are left out by nuclei's own download.
+    return sum(p.endswith((".yaml", ".yml")) and not os.path.exists(os.path.join(folder, p)) for p in paths)
+
+
+def _git_version(folder: str) -> str:
+    """The release tag that a ``git clone`` of the templates is at, if any."""
+    git = Path(folder) / ".git"
+    try:
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+            sha, _, ref = line.partition(" ")
+            if sha == head and ref.startswith("refs/tags/"):
+                return ref[len("refs/tags/"):]
+    except (OSError, UnicodeDecodeError):
+        pass
+    return ""
+
+
+def _templates_command(folder: str, nuclei: str) -> str:
+    """What gets the templates into ``folder``."""
+    # nuclei allows its download 30 seconds in all, too short for a slow line, and then
+    # ends with exit code 0 and one warning.
+    if folder and shutil.which("git"):
+        if os.path.isdir(os.path.join(folder, ".git")):
+            return f'git -C "{folder}" checkout HEAD -- .'
+        if not os.path.isdir(folder) or not os.listdir(folder):
+            return f'git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git "{folder}"'
+    # The full path: the folder may be known to us but not to the user's shell.
+    program = f'& "{nuclei}"' if os.name == "nt" else "nuclei"
+    return f"{program} -update-templates"
+
+
 def check_nuclei(own_templates: bool = False) -> Check:
     """Is nuclei there, and does it have templates? ``own_templates``: the caller names them."""
     path = shutil.which("nuclei")
@@ -126,8 +169,8 @@ def check_nuclei(own_templates: bool = False) -> Check:
         return Check("nuclei", FAIL, "nuclei_missing")
     try:
         # Prints "Public nuclei-templates version: v10.2.0 (C:\...)". nuclei records the
-        # version as the last step of a download: empty means that none was completed,
-        # not that the folder is empty.
+        # version only at the end of its own download: empty also when the templates came
+        # from "git clone", so then look at the files themselves.
         proc = run_tool(["nuclei", "-templates-version", "-disable-update-check"], timeout=_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check("nuclei", FAIL, "nuclei_error", _clean(str(exc)))
@@ -136,12 +179,15 @@ def check_nuclei(own_templates: bool = False) -> Check:
         return Check("nuclei", FAIL, "nuclei_error", output)
     unrecorded = re.search(r"templates version:\s*(?:\((.*)\)|$)", _plain(proc.stdout + "\n" + proc.stderr), re.M)
     if not own_templates and unrecorded:
-        count = _count_templates(unrecorded[1]) if unrecorded[1] else 0
-        # The full path: the folder may be known to us but not to the user's shell.
-        program = f'& "{path}"' if os.name == "nt" else "nuclei"
-        command = f"{program} -update-templates"
-        if count:
+        folder = unrecorded[1] or ""
+        count = _count_templates(folder) if folder else 0
+        command = _templates_command(folder, path)
+        if not count:
+            return Check("nuclei", FAIL, "nuclei_templates_missing", folder, command)
+        missing = _missing_templates(folder)
+        if missing != 0:
+            lost = "an unknown number" if missing is None else str(missing)
             return Check("nuclei", WARN, "nuclei_templates_unfinished",
-                         f"{count} templates in {unrecorded[1]}", command)
-        return Check("nuclei", FAIL, "nuclei_templates_missing", unrecorded[1] or "", command)
+                         f"{count} templates in {folder}, {lost} missing", command)
+        return Check("nuclei", OK, "ok", f"{count} templates {_git_version(folder)}".strip())
     return Check("nuclei", OK, "ok")

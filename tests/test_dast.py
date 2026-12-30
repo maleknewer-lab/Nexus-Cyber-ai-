@@ -360,6 +360,16 @@ def test_preflight_contacts_only_authorized_targets(monkeypatch):
         module.preflight([scope.targets["app"]], scope)
 
 
+def test_incomplete_templates_still_scan_but_are_reported(monkeypatch, tools_ready):
+    scope = make_scope()
+    module = DastModule({"tools": ["nuclei"]})
+    monkeypatch.setattr(dast_env, "check_nuclei",
+                        lambda **kw: dast_env.Check("nuclei", "warn", "nuclei_templates_unfinished"))
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    findings = module.run(scope.targets["app"], scope)
+    assert findings[0].title == "nuclei ran with incomplete templates" and len(findings) == 4
+
+
 def test_nuclei_command_is_safe_by_default():
     cmd = DastModule()._nuclei_command("http://127.0.0.1:3000")
     assert "-no-interactsh" in cmd

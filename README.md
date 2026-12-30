@@ -37,6 +37,8 @@ base, custom rules and assisted authorization testing from the roadmap:
   `--semgrep-config nexus-nodejs`.
 - **Authorization module** (`modules/authz.py`) — assisted testing of access control
   and business logic, see [below](#authorization-and-business-logic-tests).
+  It also points at requests another website can forge (CSRF), negative quantities,
+  payments that an unknown payment method skips, and logins without a limit on attempts.
 - **Finance module** (`modules/finance.py`) — safeguards of code that moves money, see
   [below](#financial-checks).
 - **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
@@ -47,8 +49,6 @@ base, custom rules and assisted authorization testing from the roadmap:
   HTML given to React when every piece of it is fixed or strictly checked
   (`modules/html_values.py`). Conservative:
   never deletes a finding, and says why one was suppressed.
-  It also points at requests another website can forge (CSRF), negative quantities,
-  payments that an unknown payment method skips, and logins without a limit on attempts.
 - **SCA module** (`modules/sca.py`) — dependency scanning for OWASP **A06**:
   `npm audit` per `package.json` (run on a temp copy; a lockfile is generated
   there with `--ignore-scripts` if the project has none) and `osv-scanner`.

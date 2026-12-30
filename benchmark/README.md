@@ -204,4 +204,40 @@ What was wrong with the 40 false alarms, and what became of them:
 Three new ones came with the new rules. Still missed: mostly business logic (negative
 quantities, unpaid membership, reused captcha), CSRF and data shown to the wrong user.
 
+## Business logic and CSRF (static: SAST + AUTHZ + FINANCE)
+
+Bundled rules only. The list of known weaknesses is the same as before.
+
+| | before | after |
+|---|---|---|
+| Precision | 84% (68/81) | 89% (85/95) |
+| Right findings lost | | 0 |
+| Recall, tagged | 74% (23/31) | 74% (23/31), all the source can show |
+| Recall, other | 58% (22/38) | 84% (32/38) |
+
+New: requests another site can forge (CSRF), negative quantities, payments skipped with an
+unknown payment method, logins without a limit, codes that work more than once, coupons
+that are encoded and not signed, stock and lists lost to simultaneous requests, whole user
+records in answers, JSONP, names changed after their check, uploads of any type.
+
+Seven of the ten false alarms left are routes of the challenge game. Still missed: a type
+check that is missing after the upload, text put into a template and into a page, a
+duplicate key in the request body, a user id taken from the body by a generated API, and
+two users whose masked e-mail addresses are the same.
+
+**The new rules were written while looking at this source too.** Open findings on packages
+they were not written for (no verdicts, so this shows noise, not precision). Some of the
+fixes were made after looking at the first results there:
+
+| | before | after |
+|---|---|---|
+| ghost 5.59.0, `core/server` | 34 | 33 |
+| nodebb 1.4.0, `src` | 13 | 10 |
+| express-gateway 1.16.11 | 30 | 30 |
+| keystone 4.2.1 | 17 | 6 |
+| uptime-kuma 2.0.0-dev.0, `server` | 4 | 4 |
+| parse-server 6.2.0, `lib` | 3 | 1 |
+
+The new checks reported one thing in these six: an upload without a type filter (low).
+
 This file is the yardstick — update the baseline block as each phase lands.

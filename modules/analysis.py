@@ -45,6 +45,12 @@ _DEFAULT_SUPPRESS_PATHS = (
 # what only the registry rule reports is one of those.
 _REFINED = {"express-check-directory-listing": "nexus-directory-listing"}
 _BUNDLED_PREFIX = "nexus-"
+#: Rule -> (question to CodeContext, why the finding is wrong when the answer is yes).
+_HARMLESS = {
+    "nexus-client-controlled-role": ("decides_nothing", "the comparison is only recorded; the request goes on either way"),
+    "nexus-jwt-decoded-not-verified": ("only_times_read", "only the times in the token are read, not who the user is"),
+    "nexus-eval-variable": ("made_here", "the text is put together from the program's own numbers and texts"),
+}
 _REACT_HTML = {"nexus-xss-react-html", "react-dangerouslysetinnerhtml"}
 
 # Rough CVSS 3.1 base-score anchors per qualitative severity (approximate).
@@ -148,6 +154,11 @@ class AnalysisLayer:
                 reason = "js-yaml 4 and later load plain data only"
         if not reason and short in _REACT_HTML and context.html_fixed(f.evidence["path"], int(line)):
             reason = "the inserted HTML is fixed text, or only values that a strict pattern or type allows"
+        if not reason and context.generated(f.evidence["path"]):
+            reason = "file written by a bundler; look at the source or the package instead"
+        judge = _HARMLESS.get(short)
+        if not reason and judge and getattr(context, judge[0])(f.evidence["path"], int(line)):
+            reason = judge[1]
         if reason:
             f.status = FindingStatus.FALSE_POSITIVE
             f.evidence["suppressed_reason"] = reason
@@ -156,6 +167,13 @@ class AnalysisLayer:
             # Not a false positive for certain: "\\" leaves the folder on a Windows server.
             f.severity = Severity.INFO
             f.evidence["checked_before"] = "names with '/' are refused; on a Windows server refuse '\\' as well"
+        if short == "nexus-weak-hash":
+            if context.hash_use(f.evidence["path"], int(line)):
+                f.severity = Severity.INFO
+                f.evidence["purpose"] = "names or compares content, protects nothing"
+            elif re.search(r"\bcreateHmac\b", str(f.evidence.get("code"))):
+                # No forgery is known for HMAC with these; often the protocol of a service asks for it.
+                f.severity = min(f.severity, Severity.LOW, key=lambda s: s.rank)
         return f
 
     def _context(self, place: str, rel: str) -> Optional[CodeContext]:

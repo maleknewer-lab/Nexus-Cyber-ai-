@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -52,6 +53,10 @@ _NPM_SEVERITY = {
 
 _LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
 _SKIP_DIRS = {"node_modules", ".git", "bower_components"}
+
+_CODE_FILES = (".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx", ".vue", ".svelte")
+# require('x/y'), import ... from 'x', import 'x', import('x'): "x", or "@scope/x"
+_LOADED = re.compile(r"(?:\brequire\s*\(|\bfrom|\bimport\s*\(?)\s*['\"]((?:@[\w.-]+/)?[\w.-]+)")
 
 #: On packages that are installed for development only. None: the tool does not say.
 DEV_TAG = "dev-dependency"
@@ -89,7 +94,8 @@ def _finding(target: Target, module_name: str, package: str, version: Optional[s
              advisory: str, title: str, severity: Severity, manifest: str,
              ids: List[str], cwes: List[str], references: List[str],
              cvss: Optional[float], fix: Optional[str], tool: str,
-             description: str = "", dev: Optional[bool] = None) -> Finding:
+             description: str = "", dev: Optional[bool] = None, direct: Optional[bool] = None,
+             comes_with: Optional[List[str]] = None) -> Finding:
     pkg = f"{package}@{version}" if version else package
     return Finding(
         title=f"{package}: {title}"[:200],
@@ -107,6 +113,9 @@ def _finding(target: Target, module_name: str, package: str, version: Optional[s
             "manifest": manifest,
             "fix": fix,
             "used_in": _USED_IN.get(dev),
+            # Named in package.json; if not, which of the packages named there bring it in.
+            "direct": direct,
+            "comes_with": comes_with or [],
         },
         location=f"{manifest} ({pkg})",
         remediation=fix,
@@ -128,6 +137,7 @@ def parse_npm_audit_json(data: Dict[str, Any], target: Target, manifest: str = "
     package name are transitive effects already reported at their source.
     """
     findings: List[Finding] = []
+    known = data.get("vulnerabilities") or {}
     for pkg_name, vuln in (data.get("vulnerabilities") or {}).items():
         fix = vuln.get("fixAvailable")
         if isinstance(fix, dict):
@@ -160,8 +170,24 @@ def parse_npm_audit_json(data: Dict[str, Any], target: Target, manifest: str = "
                 tool="npm-audit",
                 description=f"{via.get('title', '')} — affected range {via.get('range', '?')}.".strip(" —"),
                 dev=vuln.get("dev"),
+                direct=vuln.get("isDirect"),
+                comes_with=[] if vuln.get("isDirect") else _brought_in_by(known, pkg_name),
             ))
     return findings
+
+
+def _brought_in_by(vulnerabilities: Dict[str, Any], package: str) -> List[str]:
+    """The packages of package.json that need ``package``, directly or through others."""
+    found, seen, queue = set(), {package}, [package]
+    while queue:
+        for name in (vulnerabilities.get(queue.pop()) or {}).get("effects") or []:
+            if name in seen:
+                continue
+            seen.add(name)
+            if (vulnerabilities.get(name) or {}).get("isDirect"):
+                found.add(name)
+            queue.append(name)
+    return sorted(found)
 
 
 def parse_osv_json(data: Dict[str, Any], target: Target, root: Optional[Path] = None,
@@ -253,6 +279,11 @@ def merge_duplicates(findings: Iterable[Finding]) -> List[Finding]:
         existing.references = sorted(set(existing.references) | set(f.references))
         tools = set(str(existing.evidence.get("tool", "")).split("+")) | {str(f.evidence.get("tool"))}
         existing.evidence["tool"] = "+".join(sorted(t for t in tools if t))
+        for key in ("direct", "fix"):
+            if existing.evidence.get(key) is None:
+                existing.evidence[key] = f.evidence.get(key)
+        existing.evidence["comes_with"] = sorted({*(existing.evidence.get("comes_with") or []),
+                                                  *(f.evidence.get("comes_with") or [])})
         existing.evidence["version"] = existing.evidence.get("version") or f.evidence.get("version")
         if f.severity.rank > existing.severity.rank:
             existing.severity = f.severity
@@ -261,6 +292,30 @@ def merge_duplicates(findings: Iterable[Finding]) -> List[Finding]:
         for i in ids:
             index[(pkg, i)] = existing
     return out
+
+
+def mark_imported(findings: Iterable[Finding], root: Path) -> None:
+    """
+    Note on packages of package.json whether a source file loads them by name. "No" is a
+    hint and not proof: a package can also be used by a command or named in a setting.
+    """
+    direct = [f for f in findings if f.evidence.get("direct")]
+    if not direct:
+        return
+    loaded = set()
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and d not in ("dist", "build", ".next")]
+        for name in files:
+            if not name.endswith(_CODE_FILES):
+                continue
+            path = Path(folder) / name
+            try:
+                if path.stat().st_size <= 1_000_000:
+                    loaded |= set(_LOADED.findall(path.read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                continue
+    for f in direct:
+        f.evidence["imported"] = f.evidence["package"] in loaded
 
 
 def find_manifests(root: Path) -> List[Path]:
@@ -343,7 +398,9 @@ class ScaModule(Module):
         if not ran_any and not diagnostics:
             diagnostics.append(self._info(target, "SCA found no manifests",
                                           f"No package.json found under {root}.", str(root)))
-        return merge_duplicates(vulns) + diagnostics
+        merged = merge_duplicates(vulns)
+        mark_imported(merged, root)
+        return merged + diagnostics
 
     # ---- tool runners (isolated so tests can monkeypatch them) ---------
 

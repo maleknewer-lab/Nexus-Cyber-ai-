@@ -109,7 +109,7 @@ def _named(names: Set[str]) -> str:
     return r"(?<![\w$])(?:" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")\b"
 
 
-def _has_floor(code: str, names: Set[str]) -> bool:
+def has_floor(code: str, names: Set[str]) -> bool:
     """Whether zero and negative values of one of ``names`` are refused."""
     n = _named(names)
     return bool(re.search(
@@ -208,7 +208,7 @@ def read_money(snippets: Sequence[Snippet], before: str, amounts: Set[str]) -> M
     money.state = bool(_STATE.search(text))
     if amounts:
         names = amounts | _aliases(text, amounts)
-        money.has_floor = _has_floor(text, names) or any(
+        money.has_floor = has_floor(text, names) or any(
             re.search(r"\b(?:const|function|async)?\s*\w*(?:amount|money|positive)\w*", s.text[:80], _I)
             and re.search(rf"[\w)]\s*(?:<=?|>=?)\s*{_FLOOR}", s.text) for s in snippets[1:])
         money.has_ceiling = _has_ceiling(text, names)

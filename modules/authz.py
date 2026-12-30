@@ -24,13 +24,16 @@ requests are text for the person who tests, on a local or staging copy.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Sequence
+from typing import Dict, List, Sequence, Set
 
 from core.finding import Finding, OwaspCategory, Severity
 from core.scope import Target
+from modules.app_facts import App, read_app
+from modules.business_js import skippable_payment, unchecked_quantity
+from modules.finance import study
 from modules.route_checks import (
     MANUAL_TEST_TAG, Check, Hit, RouteModule, body_fields, changes_data, guards_of, read_access, words_of)
-from modules.routes import Route
+from modules.routes import Call, Route
 
 __all__ = ["CHECKS", "MANUAL_TEST_TAG", "AuthzModule", "assess"]
 
@@ -59,6 +62,7 @@ _MONEY_FIELD = re.compile(r"^(?:unit|total|final|sub)?_?(?:price|amount|total|co
 
 # /api/auth/[...nextauth] belongs to Auth.js; tRPC checks each operation (reported as a gap).
 _LIBRARY = re.compile(r"/auth/:\w+\*|/trpc/:")
+_FILE = re.compile(r"\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|txt|webmanifest)$", re.IGNORECASE)
 _PUBLIC_ACTION = re.compile(
     r"(?:handle|do|submit|send)?_?(?:sign_?(?:in|up|out)|log_?(?:in|out)|register|forgot|reset_?password|authenticate|"
     r"contact|magic_?link|newsletter)", _I)
@@ -72,6 +76,25 @@ _SIGNATURE = re.compile(r"signature|hmac|constructEvent|timingSafeEqual|verifyWe
 _STATE = re.compile(r"status(?!\s*\()|\bstate\b|stage|\bis?_?paid|expire|\bused|approved|completed|cancel+ed|confirmed", _I)
 _WHOLE_BODY = re.compile(r"(?:[(,]|\.\.\.|\b(?:data|\$set)\s*:)\s*req\.body\s*[,)}]")
 _VALIDATES = re.compile(r"valid|schema|joi|zod|celebrate|dto|sanitize", _I)
+
+# Guessing a password or a code: the route must count the attempts.
+_GUESSED = {"login", "signin", "otp", "mfa", "totp", "2fa", "pin", "forgot", "reset"}
+_SIGNS_IN = re.compile(r"(?:handle|do|submit)?_?(?:sign_?in|log_?in|authenticate)(?:_?with_?(?:password|credentials|otp|code))?$", _I)
+_COMPARES_SECRET = re.compile(r"pass(?:word|wd|code)|\botp\b|\btotp|\bpin\b|verification_?code|bcrypt|argon2", _I)
+_SLOWS_DOWN = re.compile(r"limit(?:er|s|ing)?\b|rate_?limit|throttl|slow_?down|brute|captcha|turnstile|attempts?\b|lock(?:ed)?_?(?:out|until|account)|"
+                         r"too_?many|\b429\b", _I)
+
+# A cookie says who is asking. A header with a token does not count: other sites cannot set it.
+_BY_COOKIE = re.compile(
+    r"\.(?:signed)?cookies?\b\??(?:\.|\[\s*['\"])\w*(?:tok|sess|sid|auth|jwt|user|login)|"
+    r"\breq(?:uest)?\.session\??\.\w*(?:user|uid|account|passport|auth|logged|member|customer|admin)", _I)
+_CSRF_CHECK = re.compile(
+    r"\b\w*(?:csrf|xsrf)\w*(?:token|protection|check|guard|validate)\w*|(?:token|protection|check|guard|validate|verify)_?(?:csrf|xsrf)|"
+    r"x-(?:csrf|xsrf)|\bcsrf\s*\(|\bif\s*\([^;{}]*\b(?:origin|referer|referrer|sec-fetch-site)\b", _I)
+_DB_WRITE = re.compile(r"\.(?:create|update\w*|delete\w*|destroy|insert\w*|upsert|save|remove)\s*\(")
+_WANTS_JSON = re.compile(r"application/json|\.is\(\s*['\"]json")
+_CHANGE_WORDS = {"delete", "remove", "cancel", "confirm", "approve", "activate", "deactivate", "disable", "enable", "toggle",
+                 "revoke", "unlink", "destroy", "transfer", "pay", "accept", "reject", "update"}
 
 # ---- the tests ----------------------------------------------------------------
 
@@ -145,16 +168,60 @@ CHECKS: Dict[str, Check] = {
          "أعد إرسال إشعار حقيقي سبق استقباله."),
         "رفض الإشعارات غير الموقعة، وعدم تنفيذ الإشعار المكرر مرتين.",
         "تغيّر حالة السجل إلى مدفوع أو مكتمل بسبب إشعار مزوّر.", account=""),
+    "authz-csrf": Check(
+        _A01, "CWE-352", "طلب يغيّر البيانات ويمكن إرساله من موقع آخر (CSRF)", "",
+        "يعرف المسار المستخدم من ملف الارتباط (cookie) وحده، ولا يظهر في الكود رمز CSRF ولا فحص لترويسة Origin "
+        "ولا قيد SameSite. يرسل المتصفح ملف الارتباط تلقائياً، فتستطيع صفحة في موقع آخر تنفيذ الطلب باسم المستخدم.",
+        "حساب عادي مسجّل الدخول في المتصفح على نسخة محلية.",
+        ("أنشئ ملف HTML محلياً فيه نموذج form يرسل الحقول نفسها إلى هذا المسار، واجعله من نوع application/x-www-form-urlencoded.",
+         "قدّم الملف من عنوان مختلف: استخدم localhost للتطبيق و127.0.0.1 بمنفذ آخر لصفحة الهجوم.",
+         "سجّل الدخول إلى التطبيق ثم افتح الملف في المتصفح نفسه وأرسل النموذج.",
+         "كرر التجربة في Firefox أو Safari: يفرض Chrome القيد SameSite=Lax تلقائياً وقد يخفي المشكلة.",
+         "اقرأ البيانات من جديد: هل تغيّرت؟"),
+        "رد 403 أو تحويل إلى صفحة الدخول، دون أي تغيير في البيانات.",
+        "تنفيذ التغيير رغم أن الطلب جاء من موقع آخر.", account="TOKEN_NORMAL_USER"),
+    "authz-rate-limit": Check(
+        OwaspCategory.A07_AUTH_FAILURES, "CWE-307", "تجربة كلمات المرور أو الرموز دون حد ظاهر للمحاولات", "",
+        "يقارن المسار كلمة مرور أو رمزاً، ولا يظهر في الكود ما يحدّ عدد المحاولات. إن كان الحد في خادم وسيط مثل nginx "
+        "أو Cloudflare فهذا الاشتباه لا ينطبق.",
+        "حساب تجريبي واحد.",
+        ("أرسل 50 محاولة خاطئة متتالية على الحساب نفسه خلال دقيقة، على نسخة محلية.",
+         "سجّل رقم المحاولة التي يتغير عندها الرد.",
+         "أعد التجربة مع تغيير الترويسة X-Forwarded-For في كل طلب.",
+         "أرسل بعدها كلمة المرور الصحيحة."),
+        "رد 429 أو قفل مؤقت بعد عدد قليل من المحاولات، ولا يتجاوزه تغيير الترويسة.",
+        "قبول المحاولات كلها دون إبطاء أو منع.", account=""),
+    "authz-quantity": Check(
+        _A04, "CWE-1284", "كمية تأتي من الطلب دون رفض ظاهر للقيم السالبة", "",
+        "يقرأ الخادم كمية من الطلب، ولا يظهر في الكود ما يرفض الصفر أو القيم السالبة. الكمية السالبة تجعل المجموع سالباً: "
+        "يُضاف المبلغ إلى رصيد المشتري أو يُخصم من سعر بقية الطلب.",
+        "حساب عادي وسلة أو طلب تجريبي.",
+        ("أرسل الطلب بكمية -100، ثم 0، ثم 0.5، ثم \"1\" كنص.",
+         "أكمل العملية حتى خطوة الدفع.",
+         "قارن المجموع والمخزون والرصيد بما كانت عليه."),
+        "رد 400 لكل كمية ليست عدداً صحيحاً موجباً.",
+        "قبول الكمية، أو مجموع سالب، أو زيادة في الرصيد أو المخزون.", body='{"quantity": -100}'),
+    "authz-payment-skip": Check(
+        _A04, "CWE-841", "تخطي الدفع بإرسال طريقة دفع غير معروفة", "",
+        "يختار الطلب طريقة الدفع، ويفحص الكود قيماً محددة فقط ثم يكمل. أي قيمة أخرى لا تدخل في أي فرع، فتُنفَّذ الخطوة "
+        "التالية دون دفع.",
+        "حساب عادي دون رصيد ودون بطاقة.",
+        ("نفّذ العملية مرة واحدة بطريقة دفع صحيحة وانسخ الطلب.",
+         "أعد الطلب بعد تغيير طريقة الدفع إلى قيمة غير معروفة مثل none.",
+         "أعد الطلب بعد حذف الحقل كاملاً.",
+         "تحقق: هل فُعّلت الخدمة أو سُجّل الطلب مدفوعاً؟"),
+        "رد 400 لكل طريقة دفع غير معروفة، دون تفعيل أي شيء.",
+        "تفعيل الخدمة أو تسجيل الطلب دون أي دفع.", body='{"paymentMode": "none"}'),
 }
 
 
-def assess(route: Route) -> List[Hit]:
-    """What to look at on one route."""
+def assess(route: Route, app: App = App()) -> List[Hit]:
+    """What to look at on one route of ``app``."""
     raw, words = words_of(route.path)
     action = route.method == "ACTION"
     if action:  # its name says little, the file it is in more: app/admin/actions.ts
         words |= words_of(route.file.rsplit(".", 1)[0])[1]
-    if _LIBRARY.search(route.path):
+    if _LIBRARY.search(route.path) or route.method == "GET" and _FILE.search(route.path):
         return []
     changes = changes_data(route)
     access = read_access(route)
@@ -204,7 +271,59 @@ def assess(route: Route) -> List[Hit]:
         if words & _ACTIONS and not public:
             unchecked = handler.body and not _STATE.search(handler.body + behind)
             hits.append(Hit("authz-workflow", Severity.LOW if unchecked else Severity.INFO))
+        hits += _business(route, handler.body, behind, fields)
+    if handler.body:
+        # Signing in is no action on behalf of the user; signing somebody out does little.
+        if not public and _forgeable(route, handler.body, behind, before, words, app):
+            hits.append(Hit("authz-csrf", Severity.MEDIUM))
+        if changes and _guessable(route, raw, action, handler.body, behind, before):
+            hits.append(Hit("authz-rate-limit", Severity.LOW))
     return hits
+
+
+def _business(route: Route, code: str, behind: str, fields: Set[str]) -> List[Hit]:
+    hits: List[Hit] = []
+    everything = "\n".join([behind, *(s.text for s in route.trace())]) or code
+    # A step before the handler may read the fields and check them.
+    counted = unchecked_quantity(everything, fields | body_fields(behind))
+    if counted:
+        money = study(route)
+        # modules.finance asks the same about the amounts it follows.
+        if money is None or not set(counted) & money[2]:
+            hits.append(Hit("authz-quantity", Severity.MEDIUM, f"الحقول: {', '.join(counted)}.",
+                            body=f'{{"{counted[0]}": -100}}'))
+    ways = skippable_payment(code)
+    if ways:
+        hits.append(Hit("authz-payment-skip", Severity.MEDIUM, f"طرق الدفع التي يعرفها الكود: {', '.join(ways)}."))
+    return hits
+
+
+def _forgeable(route: Route, code: str, behind: str, before: Sequence[Call], words: Set[str], app: App) -> bool:
+    """Another website can make the browser of a user send this request."""
+    # Server actions compare the Origin header themselves. PUT, PATCH and DELETE make the
+    # browser ask first (CORS), so only what a form or a link can send is left.
+    if route.method not in ("GET", "POST", "ALL") or app.csrf_guard:
+        return False
+    everything = "\n".join([behind, code])
+    if not _BY_COOKIE.search(everything) or _CSRF_CHECK.search(everything) or any(
+            re.search(r"csrf|xsrf|origin", c.name, _I) for c in before):
+        return False
+    if route.method == "GET":
+        # SameSite=Lax lets a link through, so it does not help here.
+        return bool(words & _CHANGE_WORDS) and any(_DB_WRITE.search(s.text) for s in route.trace())
+    if _WANTS_JSON.search(code) or not app.forms and re.search(r"\breq(?:uest)?\.body\b", code):
+        return False  # a form cannot send JSON
+    if route.framework == "Next.js" and not app.cross_site:
+        return False  # Auth.js and most session libraries for it use SameSite=Lax
+    return not app.same_site
+
+
+def _guessable(route: Route, raw: Set[str], action: bool, code: str, behind: str, before: Sequence[Call]) -> bool:
+    last = {w.lower() for w in re.split(r"[/_-]", route.path)}
+    if not (_SIGNS_IN.fullmatch(route.path) if action else (raw | last) & _GUESSED):
+        return False
+    everything = "\n".join([behind, code, *(s.text for s in route.trace()), *(c.text for c in before)])
+    return bool(_COMPARES_SECRET.search(everything)) and not _SLOWS_DOWN.search(everything)
 
 
 # ---- module ---------------------------------------------------------------------
@@ -212,9 +331,13 @@ def assess(route: Route) -> List[Hit]:
 class AuthzModule(RouteModule):
     name = "authz"
     checks = CHECKS
+    _app = App()
+
+    def prepare(self, target: Target) -> None:
+        self._app = read_app(target.code_path)
 
     def assess(self, route: Route) -> List[Hit]:
-        return assess(route)
+        return assess(route, self._app)
 
     def inventory(self, target: Target, routes: Sequence[Route]) -> List[Finding]:
         lines, open_routes = [], 0

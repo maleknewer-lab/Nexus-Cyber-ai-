@@ -63,3 +63,29 @@ rules:
           $TEXT = $FS.readFileSync("...", ...);
           ...
           $Y.load($TEXT, ...);
+
+  - id: nexus-code-encoded-not-signed
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A coupon or invitation code is only encoded. Encoding is no protection: anyone can
+      decode one, change the discount or date in it and encode it again. Store random codes
+      in the database, or sign them with HMAC-SHA256.
+    metadata:
+      cwe: ["CWE-327"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern-inside: "const $F = (...) => { $...BODY }"
+          - pattern-inside: "function $F(...) { $...BODY }"
+          - pattern-inside: "$X.$F = (...) => { $...BODY }"
+          - pattern-inside: "$X.$F = function (...) { $...BODY }"
+      - metavariable-regex: { metavariable: $F, regex: '(?i)^(generate|create|make|build|new|encode|issue)_?\w*(coupon|voucher|promo|discount|gift|invit|referral|ticket)' }
+      - metavariable-regex: { metavariable: $...BODY, regex: '(?is)^(?!.*(hmac|sign|random|uuid|nanoid|encrypt|cipher|\bcreate\(|insert))' }
+      - pattern-either:
+          - pattern: return $ENC.encode(...);
+          - pattern: return btoa(...);
+          - pattern: return Buffer.from(...).toString("base64");
+          - pattern: return Buffer.from(...).toString("base64url");
+          - pattern: return Buffer.from(...).toString("hex");

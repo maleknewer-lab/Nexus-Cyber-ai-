@@ -573,7 +573,22 @@ function showFindings() {
   const rank = f => SEVERITIES.findIndex(s => s[0] === f.severity);
   rows.sort((a, b) => isFP(a) - isFP(b) || isDev(a) - isDev(b) || rank(a) - rank(b));
 
-  $("findings").replaceChildren(...rows.map(findingRow));
+  // One row per vulnerable package: ten advisories of one old package have one remedy.
+  const packages = new Map(), shown = [];
+  for (const f of rows) {
+    const name = f.source_module === "sca" && !isFP(f) && f.evidence.package;
+    if (!name) { shown.push(findingRow(f)); continue; }
+    const key = JSON.stringify([f.target, name]);
+    if (!packages.has(key)) packages.set(key, []);
+    packages.get(key).push(f);
+  }
+  const all = [...packages.values()];
+  const order = list => [list.every(isDev), Math.min(...list.map(rank)), !list.some(f => f.evidence.direct), -list.length].map(Number);
+  all.sort((a, b) => { const x = order(a), y = order(b), i = x.findIndex((v, n) => v !== y[n]); return i < 0 ? 0 : x[i] - y[i]; });
+  const firstFP = shown.length - rows.filter(isFP).length;  // false positives stay at the end
+  shown.splice(firstFP, 0, ...all.map(list => packageRow(list, rank)));
+
+  $("findings").replaceChildren(...shown);
   $("empty").hidden = rows.length > 0;
   $("empty").textContent = findings.length ? "لا توجد نتائج تطابق التصفية." : "لم تُسجَّل أي نتائج.";
 }
@@ -596,6 +611,38 @@ function findingRow(f) {
     if (detail) { detail.remove(); detail = null; }
     else { detail = detailRow(f); row.after(detail); }
     button.setAttribute("aria-expanded", String(Boolean(detail)));
+  };
+  return row;
+}
+
+function packageRow(list, rank) {
+  const worst = list.reduce((a, b) => rank(b) < rank(a) ? b : a), { package: name } = worst.evidence;
+  const join = key => [...new Set(list.flatMap(f => f.evidence[key] || []))].join(", ");
+  const direct = list.some(f => f.evidence.direct), fresh = list.filter(f => f.change === "new").length;
+  const button = el("button", { type: "button", className: "title-btn", dir: "auto",
+    textContent: `${name}: ${list.length} ${list.length === 1 ? "ثغرة معروفة" : "ثغرات معروفة"}` });
+  button.setAttribute("aria-expanded", "false");
+  const muted = (label, text) => el("div", { className: "muted" }, label, el("span", { className: "ltr", textContent: text }));
+  const row = el("tr", {},
+    el("td", { className: `sev sev-${worst.severity}`, textContent: SEV_LABEL[worst.severity] }),
+    el("td", {}, button,
+      list.every(f => f.tags.includes("dev-dependency")) ? el("div", { className: "muted", textContent: "للتطوير فقط" }) : null,
+      !direct && join("comes_with") ? muted("تأتي مع ", join("comes_with")) : null,
+      join("fix") ? muted("الترقية: ", join("fix")) : null,
+      fresh ? el("span", { className: "badge", textContent: `${fresh} جديدة` }) : null),
+    el("td", {}, el("span", { className: "ltr", textContent: worst.owasp_category })),
+    el("td", {}, el("span", { className: "ltr", textContent: join("manifest") })),
+    el("td", {}, el("span", { className: "ltr", textContent: worst.target })),
+    el("td", { textContent: "SCA" }));
+  let open = null;
+  button.onclick = () => {
+    if (open) { open.remove(); open = null; }
+    else {
+      const body = el("tbody", {}, ...[...list].sort((a, b) => rank(a) - rank(b)).map(findingRow));
+      open = el("tr", {}, el("td", { colSpan: 6 }, el("table", {}, body)));
+      row.after(open);
+    }
+    button.setAttribute("aria-expanded", String(Boolean(open)));
   };
   return row;
 }

@@ -47,12 +47,16 @@ base, custom rules and assisted authorization testing from the roadmap:
   HTML given to React when every piece of it is fixed or strictly checked
   (`modules/html_values.py`). Conservative:
   never deletes a finding, and says why one was suppressed.
+  It also points at requests another website can forge (CSRF), negative quantities,
+  payments that an unknown payment method skips, and logins without a limit on attempts.
 - **SCA module** (`modules/sca.py`) — dependency scanning for OWASP **A06**:
   `npm audit` per `package.json` (run on a temp copy; a lockfile is generated
   there with `--ignore-scripts` if the project has none) and `osv-scanner`.
   Advisories reported by both tools are merged.
   Packages that the lockfile installs for development only are marked and listed
   last; their severity stays as it is.
+  The report, the web UI and the console show one entry per package, with the upgrade
+  that fixes it and the package that brings it in; every advisory is inside.
 - **DAST module** (`modules/dast.py`) — **OWASP ZAP** packaged scans (local
   scripts or the official Docker image) and **nuclei** against the target's
   authorized `urls`. Every base URL is re-authorized before a scan and any

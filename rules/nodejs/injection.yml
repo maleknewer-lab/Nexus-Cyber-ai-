@@ -130,6 +130,7 @@ rules:
       - pattern: $X.toString(...)
       - pattern: $X.trim(...)
       - pattern: $X.toLowerCase(...)
+      - pattern: new RegExp(...)
       - pattern: new ObjectId(...)
       - pattern: new $M.Types.ObjectId(...)
       - pattern: "`...`"

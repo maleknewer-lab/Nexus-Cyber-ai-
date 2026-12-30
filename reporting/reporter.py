@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from core.finding import Finding, FindingStatus, Severity
+from reporting.packages import by_package, is_package
 
 
 def to_json(results: Dict[str, List[Finding]], indent: int = 2) -> str:
@@ -47,11 +48,20 @@ def summary(results: Dict[str, List[Finding]]) -> str:
         for sev in severities:
             if counts[sev]:
                 lines.append(f"  {sev.value.upper():<9} {counts[sev]}")
-        for f in sorted(findings, key=lambda x: x.severity.rank, reverse=True):
+        for f in sorted((f for f in findings if not is_package(f)), key=lambda x: x.severity.rank, reverse=True):
             loc = f" @ {f.location}" if f.location else ""
             flag = "" if f.status == FindingStatus.OPEN else f" ({f.status.value})"
             if "dev-dependency" in f.tags:
                 flag += " (development only)"
             lines.append(f"    [{f.severity.value}] {f.title}{loc}{flag}")
+        packages = by_package(findings)
+        if packages:
+            lines.append(f"  Vulnerable packages: {len(packages)}, "
+                         f"with {sum(len(p.findings) for p in packages)} known vulnerabilities")
+        for p in packages:
+            note = " (development only)" if p.dev else ""
+            note += f", comes with {', '.join(p.comes_with[:3])}" if p.comes_with else ""
+            note += f": {p.fixes[0]}" if p.fixes else ""
+            lines.append(f"    [{p.severity.value}] {p.name}, {len(p.findings)} known{note}")
     lines.append(f"\nTotal findings across all targets: {grand_total}")
     return "\n".join(lines)

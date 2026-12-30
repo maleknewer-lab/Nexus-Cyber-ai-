@@ -90,6 +90,8 @@ rules:
                   - pattern: $M.create($BODY, ...)
                   - pattern: $M.insert($BODY, ...)
                   - pattern: $M.findByIdAndUpdate($ID, $BODY, ...)
+      # A copy, not saved here.
+      - pattern-not: Object.assign({}, req.body)
       # Hash functions also have update().
       - pattern-not: $H.createHash(...).update(...)
 
@@ -249,3 +251,95 @@ rules:
           - pattern: $REQ.get($HEADER)
           - pattern: $REQ.header($HEADER)
       - metavariable-regex: { metavariable: $HEADER, regex: '(?i)^["''](x-forwarded-for|x-real-ip|x-client-ip|true-client-ip|forwarded)["'']$' }
+
+  - id: nexus-user-data-over-jsonp
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The answer about the logged-in user can be read by any website: JSONP is a script,
+      so the browser loads it across origins and sends the cookies along. Use res.json().
+    metadata:
+      cwe: ["CWE-346", "CWE-352"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern: $RES.jsonp(...)
+      - pattern-either:
+          - pattern-inside: "($REQ, ...) => { $...BODY }"
+          - pattern-inside: "($REQ: $T, ...) => { $...BODY }"
+          - pattern-inside: "function $F($REQ, ...) { $...BODY }"
+          - pattern-inside: "function ($REQ, ...) { $...BODY }"
+          - pattern-inside: "function $F($REQ: $T, ...) { $...BODY }"
+      - metavariable-regex: { metavariable: $...BODY, regex: '(?s).*\b(req|request)\.(cookies|signedCookies|session|user)\b' }
+
+  - id: nexus-one-time-code-reusable
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A code that should work once is compared and stays valid: nothing here deletes it or
+      marks it as used. The same answer can be sent again and again. Delete it on the first use.
+    metadata:
+      cwe: ["CWE-294"]
+      owasp: ["A07:2021 - Identification and Authentication Failures"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $REQ.body.$GIVEN === $RECORD.$STORED
+          - pattern: $REQ.body.$GIVEN == $RECORD.$STORED
+          - pattern: $REQ.body.$GIVEN !== $RECORD.$STORED
+          - pattern: $REQ.body.$GIVEN != $RECORD.$STORED
+          - pattern: $RECORD.$STORED === $REQ.body.$GIVEN
+          - pattern: $RECORD.$STORED !== $REQ.body.$GIVEN
+          - pattern: $RECORD.$STORED != $REQ.body.$GIVEN
+      - metavariable-regex: { metavariable: $GIVEN, regex: '(?i)^(captcha\w*|otp|pin|(one_?time|verification|confirm(ation)?|reset|invite|sms|email|login)_?(code|token|pin)|code)$' }
+      - metavariable-regex: { metavariable: $RECORD, regex: '^(?!req|res|process|config)' }
+      - pattern-either:
+          - pattern-inside: "($R, ...) => { $...BODY }"
+          - pattern-inside: "($R: $T, ...) => { $...BODY }"
+          - pattern-inside: "async ($R, ...) => { $...BODY }"
+          - pattern-inside: "function $F($R, ...) { $...BODY }"
+          - pattern-inside: "function $F($R: $T, ...) { $...BODY }"
+      - metavariable-regex: { metavariable: $R, regex: '^(req|request)$' }
+      # Read from a database here, and nothing in the handler ends its life.
+      - metavariable-regex: { metavariable: $...BODY, regex: '(?is)^(?=.*\bfind\w*\()(?!.*(delete|destroy|remove|update|\bdel\(|\.save\(|used|consum|invalidat|expire_?now|clear))' }
+
+  - id: nexus-user-record-included
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Whole user records are read along and sent to the client, with every column: the
+      password hash, e-mail address and role too. Name the columns to send.
+    metadata:
+      cwe: ["CWE-200", "CWE-201"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          # Sequelize: include: [UserModel], or { model: User } without attributes
+          - pattern: "$M.$FIND({..., include: [..., $USER, ...], ...})"
+          - patterns:
+              - pattern: "$M.$FIND({..., include: [..., {..., model: $USER, ...}, ...], ...})"
+              - pattern-not: "$M.$FIND({..., include: [..., {..., model: $USER, ..., attributes: $A, ...}, ...], ...})"
+          # Prisma: include: { user: true }
+          - pattern: "$M.$FIND({..., include: {..., $USER: true, ...}, ...})"
+      - metavariable-regex: { metavariable: $FIND, regex: '^find' }
+      - metavariable-regex: { metavariable: $USER, regex: '^(?i:(user|account|customer|member|employee|owner|author)s?(_?model)?)$' }
+      # Sent as it is: const found = await ...; res.json({ data: found })
+      - pattern-either:
+          - pattern-inside: |
+              const $FOUND = await $M.$FIND(...);
+              ...
+              $RES.json($FOUND)
+          - pattern-inside: |
+              const $FOUND = await $M.$FIND(...);
+              ...
+              $RES.status(...).json($FOUND)
+          - pattern-inside: |
+              const $FOUND = await $M.$FIND(...);
+              ...
+              $RES.json({..., $KEY: $FOUND, ...})
+          - pattern-inside: |
+              const $FOUND = await $M.$FIND(...);
+              ...
+              $RES.status(...).json({..., $KEY: $FOUND, ...})
+          - pattern-inside: $RES.json(await $M.$FIND(...))

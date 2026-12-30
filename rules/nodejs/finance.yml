@@ -161,3 +161,85 @@ rules:
     paths:
       include: ["*.prisma", "*.sql"]
     pattern-regex: '(?im)^[ \t]*["`]?\w*(?:amount|balance|price)\w*["`]?[ \t]+(?:float|real|double)\b'
+
+  - id: nexus-stock-lost-update
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The number left is calculated in the application from a value read earlier. Two orders
+      at once overwrite each other, so more is sold than there is. Let the database subtract,
+      with the condition that enough is left.
+    metadata:
+      cwe: ["CWE-362"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: "$M.$WRITE({..., $LEFT: $R.$LEFT - $X, ...}, ...)"
+          - pattern: "$M.$WRITE({..., data: {..., $LEFT: $R.$LEFT - $X, ...}, ...})"
+          - pattern: |
+              const $NEW = $R.$LEFT - $X;
+              ...
+              $M.$WRITE({..., $LEFT: $NEW, ...}, ...);
+          - pattern: |
+              const $NEW = $R.$LEFT - $X;
+              ...
+              $M.$WRITE({..., $LEFT: $NEW, ...}, ...).$THEN(...);
+          - pattern: |
+              const $NEW = $R.$LEFT - $X;
+              ...
+              await $M.$WRITE({..., data: {..., $LEFT: $NEW, ...}, ...});
+          - pattern: |
+              const $NEW = $R.$LEFT - $X;
+              ...
+              await $M.$WRITE({..., $LEFT: $NEW, ...}, ...);
+          - pattern: |
+              $R.$LEFT -= $X;
+              ...
+              await $R.save(...);
+          - pattern: |
+              $R.$LEFT -= $X;
+              ...
+              $R.save(...);
+      - metavariable-regex: { metavariable: $LEFT, regex: '(?i)^(\w*(quantity|stock|inventory|remaining|available)|seats?(_?left)?|spots?|slots?|capacity|uses_?left|places)$' }
+      - metavariable-regex: { metavariable: $WRITE, regex: '^(update|updateOne|updateMany|upsert|findOneAndUpdate)$' }
+
+  - id: nexus-list-lost-update
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A list is read, extended in the application and written back. Two requests at once lose
+      an entry, or both pass the check that each user counts once. Use $addToSet with the
+      check in the filter, or a table with a unique key.
+    metadata:
+      cwe: ["CWE-362"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: |
+              const $LIST = $R.$FIELD;
+              ...
+              $LIST.push(...);
+              ...
+              $M.$WRITE($Q, {..., $SET: {..., $LIST, ...}, ...}, ...).$THEN(...);
+          - pattern: |
+              const $LIST = $R.$FIELD;
+              ...
+              $LIST.push(...);
+              ...
+              await $M.$WRITE($Q, {..., $SET: {..., $LIST, ...}, ...}, ...);
+          - pattern: |
+              const $LIST = $R.$FIELD;
+              ...
+              $LIST.push(...);
+              ...
+              $M.$WRITE($Q, {..., $SET: {..., $FIELD: $LIST, ...}, ...}, ...).$THEN(...);
+          - pattern: |
+              const $LIST = $R.$FIELD;
+              ...
+              $LIST.push(...);
+              ...
+              await $M.$WRITE($Q, {..., $SET: {..., $FIELD: $LIST, ...}, ...}, ...);
+      - metavariable-regex: { metavariable: $SET, regex: '^\W?\$set\W?$' }
+      - metavariable-regex: { metavariable: $WRITE, regex: '^(update|updateOne|findOneAndUpdate)$' }

@@ -162,6 +162,9 @@ class RouteModule(Module):
     supported_types = (TargetType.WEB,)
     checks: Dict[str, Check] = {}
 
+    def prepare(self, target: Target) -> None:
+        """Read what holds for the whole application, before its routes are judged."""
+
     @abc.abstractmethod
     def assess(self, route: Route) -> List[Hit]:
         """What to look at on one route."""
@@ -187,6 +190,7 @@ class RouteModule(Module):
         if not routes:
             return gaps or [self._gap(target, f"{label}: no routes found",
                                       "Express and Next.js applications are understood. Others need a manual review.")]
+        self.prepare(target)
         findings = [*gaps, *self.inventory(target, routes)]
         for route in routes:
             findings += [self._finding(target, route, hit, routes) for hit in self.assess(route)]

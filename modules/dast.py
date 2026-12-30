@@ -431,11 +431,15 @@ class DastModule(Module):
             title = ("DAST dependency missing: nuclei" if ready.code == "nuclei_missing"
                      else "nuclei did not run")
             return [self._info(target, title, ready.message(), base_url, tool="nuclei")]
+        notes: List[Finding] = []
+        if ready.state == dast_env.WARN:  # it runs, but with a part of its checks
+            notes = [self._info(target, "nuclei ran with incomplete templates",
+                                ready.message(), base_url, tool="nuclei")]
         try:
             lines = self._run_nuclei(base_url)
         except Exception as exc:  # noqa: BLE001
             return [self._info(target, "nuclei run failed", str(exc), base_url, tool="nuclei")]
-        return parse_nuclei_jsonl(lines, target, scope, self.name)
+        return notes + parse_nuclei_jsonl(lines, target, scope, self.name)
 
     def _check_nuclei(self) -> Check:
         return dast_env.check_nuclei(own_templates=bool(self.options.get("nuclei_templates")))

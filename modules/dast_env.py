@@ -37,6 +37,9 @@ _MESSAGES = {
                       "this project, or in a folder that is on PATH.",
     "nuclei_error": "nuclei is installed but does not start.",
     "nuclei_templates_missing": "nuclei has no templates, so it has nothing to check. Download them once.",
+    "nuclei_templates_unfinished": "nuclei has templates but recorded no version for them, so their last "
+                                   "download did not finish and some checks may be missing. The scan "
+                                   "uses those that are there. Download them again and read its last lines.",
     "no_urls": "The target has no `urls` in the scope file, so there is nothing to scan.",
     "target_down": "The target does not answer. Start the application, then scan again.",
 }
@@ -70,9 +73,12 @@ class NotReadyError(RuntimeError):
         self.check = check
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+
+
 def _clean(text: str) -> str:
-    text = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
-    return re.sub(r"\s+", " ", text).strip()[-300:]
+    return re.sub(r"\s+", " ", _plain(text)).strip()[-300:]
 
 
 def _docker_problem(detail: str) -> str:
@@ -108,22 +114,34 @@ def check_docker(image: str) -> Check:
     return Check("zap", OK, "ok")
 
 
+def _count_templates(folder: str) -> int:
+    return sum(name.endswith((".yaml", ".yml"))
+               for _, _, files in os.walk(folder) for name in files)
+
+
 def check_nuclei(own_templates: bool = False) -> Check:
     """Is nuclei there, and does it have templates? ``own_templates``: the caller names them."""
     path = shutil.which("nuclei")
     if path is None:
         return Check("nuclei", FAIL, "nuclei_missing")
     try:
-        # Prints "Public nuclei-templates version: v10.2.0 (C:\...)"; without
-        # templates the version is empty.
+        # Prints "Public nuclei-templates version: v10.2.0 (C:\...)". nuclei records the
+        # version as the last step of a download: empty means that none was completed,
+        # not that the folder is empty.
         proc = run_tool(["nuclei", "-templates-version", "-disable-update-check"], timeout=_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return Check("nuclei", FAIL, "nuclei_error", _clean(str(exc)))
     output = _clean(proc.stdout + " " + proc.stderr)
     if proc.returncode != 0:
         return Check("nuclei", FAIL, "nuclei_error", output)
-    if not own_templates and re.search(r"templates version:\s*(\(|$)", output):
+    unrecorded = re.search(r"templates version:\s*(?:\((.*)\)|$)", _plain(proc.stdout + "\n" + proc.stderr), re.M)
+    if not own_templates and unrecorded:
+        count = _count_templates(unrecorded[1]) if unrecorded[1] else 0
         # The full path: the folder may be known to us but not to the user's shell.
         program = f'& "{path}"' if os.name == "nt" else "nuclei"
-        return Check("nuclei", FAIL, "nuclei_templates_missing", command=f"{program} -update-templates")
+        command = f"{program} -update-templates"
+        if count:
+            return Check("nuclei", WARN, "nuclei_templates_unfinished",
+                         f"{count} templates in {unrecorded[1]}", command)
+        return Check("nuclei", FAIL, "nuclei_templates_missing", unrecorded[1] or "", command)
     return Check("nuclei", OK, "ok")

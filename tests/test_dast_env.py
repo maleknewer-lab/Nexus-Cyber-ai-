@@ -89,6 +89,20 @@ def test_nuclei_templates(tools):
     assert dast_env.check_nuclei(own_templates=True).state == "ok"
 
 
+def test_nuclei_templates_without_recorded_version(tools, tmp_path):
+    """Seen on Windows: the folder is full, but nuclei never recorded a version."""
+    folder = tmp_path / "Game On (1)" / "nuclei-templates"
+    (folder / "http").mkdir(parents=True)
+    tools.answers = {"-templates-version": (0, "", TV.format(" ").replace("/home/u/nuclei-templates", str(folder))
+                                            + "[INF] Custom S3 templates location: /x (y)\n")}
+    assert dast_env.check_nuclei().code == "nuclei_templates_missing"  # an empty folder
+    (folder / "http" / "a.yaml").write_text("id: a")
+    (folder / "README.md").write_text("x")
+    check = dast_env.check_nuclei()
+    assert (check.state, check.code) == ("warn", "nuclei_templates_unfinished")
+    assert check.detail == f"1 templates in {folder}"
+
+
 def test_nuclei_that_does_not_start(tools, monkeypatch):
     def blocked(cmd, **kwargs):
         raise OSError("[WinError 225] the file contains a virus or potentially unwanted software")

@@ -7,6 +7,7 @@ passive-by-default behaviour and graceful degradation.
 """
 
 import json
+import subprocess
 
 import pytest
 
@@ -14,7 +15,15 @@ from core.finding import FindingStatus, OwaspCategory, Severity
 from core.orchestrator import Orchestrator
 from core.scope import Scope, ScopeError
 from modules import dast as dast_mod
+from modules import dast_env
 from modules.dast import DastModule, parse_nuclei_jsonl, parse_zap_json
+
+
+@pytest.fixture
+def tools_ready(monkeypatch):
+    """Docker with the ZAP image, and nuclei with templates."""
+    monkeypatch.setattr(dast_env, "check_docker", lambda image: dast_env.Check("zap", "ok", "ok"))
+    monkeypatch.setattr(dast_env, "check_nuclei", lambda **kw: dast_env.Check("nuclei", "ok", "ok"))
 
 
 def make_scope(allow_active=False, urls=("http://127.0.0.1:3000",)):
@@ -154,7 +163,7 @@ def test_nuclei_maps_and_filters():
 
 # ---- module ----------------------------------------------------------------
 
-def test_module_runs_both_tools_with_mocks(monkeypatch):
+def test_module_runs_both_tools_with_mocks(monkeypatch, tools_ready):
     scope = make_scope()
     module = DastModule()
     calls = []
@@ -250,7 +259,7 @@ def test_zap_command_prefers_local_then_docker(monkeypatch, tmp_path):
     assert "--network" in cmd and "host" in cmd
 
 
-def test_zap_on_docker_desktop_reaches_localhost_and_maps_results_back(monkeypatch):
+def test_zap_on_docker_desktop_reaches_localhost_and_maps_results_back(monkeypatch, tools_ready):
     monkeypatch.setattr(dast_mod, "_DOCKER_DESKTOP", True)
     monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/docker" if n == "docker" else None)
 
@@ -270,15 +279,85 @@ def test_only_loopback_urls_are_rewritten_for_docker_desktop():
     assert dast_mod._container_url("https://staging.example.com/a") == "https://staging.example.com/a"
 
 
-def test_target_that_went_down_is_not_a_clean_scan(monkeypatch):
+def test_target_that_went_down_is_not_a_clean_scan(monkeypatch, tools_ready):
     scope = make_scope()
     module = DastModule({"tools": ["nuclei"]})
-    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/" + n)
     monkeypatch.setattr(module, "_run_nuclei", lambda url: [])
     assert module.run(scope.targets["app"], scope) == []
-    monkeypatch.setattr(module, "_answers", lambda url: False)
+    answers = iter([True, False])
+    monkeypatch.setattr(module, "_answers", lambda url: next(answers))
     finding, = module.run(scope.targets["app"], scope)
-    assert "does not answer" in finding.title and "tool:nuclei" in finding.tags
+    assert "after the nuclei scan" in finding.title and "tool:nuclei" in finding.tags
+
+
+def test_nothing_is_launched_against_a_target_that_is_down(monkeypatch, tools_ready):
+    scope = make_scope()
+    module = DastModule()
+    monkeypatch.setattr(module, "_answers", lambda url: False)
+    monkeypatch.setattr(module, "_run_zap", lambda *a: pytest.fail("ZAP must not run"))
+    monkeypatch.setattr(module, "_run_nuclei", lambda *a: pytest.fail("nuclei must not run"))
+    findings = module.run(scope.targets["app"], scope)
+    assert [f.title for f in findings] == [
+        "Target does not answer, zap did not run", "Target does not answer, nuclei did not run"]
+
+
+def test_stopped_docker_is_named_and_nuclei_still_runs(monkeypatch, tools_ready):
+    scope = make_scope()
+    module = DastModule()
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: None)
+    monkeypatch.setattr(dast_env, "check_docker",
+                        lambda image: dast_env.Check("zap", "fail", "docker_stopped", "npipe"))
+    monkeypatch.setattr(dast_mod, "run_tool", lambda *a, **kw: pytest.fail("no container"))
+    monkeypatch.setattr(module, "_run_nuclei", lambda url: NUCLEI_LINES)
+    findings = module.run(scope.targets["app"], scope)
+    assert findings[0].title == "ZAP did not run: Docker is not ready"
+    assert "Start Docker Desktop" in findings[0].description
+    assert "tool:zap" in findings[0].tags and len(findings) == 4
+
+
+def test_windows_never_starts_the_zap_script_itself(monkeypatch, tmp_path):
+    monkeypatch.setattr(dast_mod.sys, "platform", "win32")
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "C:\\x\\" + n)
+    cmd = DastModule()._zap_command("http://localhost:3000", False, tmp_path, "r.json")
+    assert cmd[:2] == ["docker", "run"]
+    assert not any("docker.sock" in part or "npipe" in part for part in cmd)
+
+
+def test_timeout_also_stops_the_zap_container(monkeypatch, tools_ready):
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: None)
+    calls = []
+
+    def docker(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == "run":
+            raise subprocess.TimeoutExpired(cmd, 1)
+
+    monkeypatch.setattr(dast_mod, "run_tool", docker)
+    with pytest.raises(subprocess.TimeoutExpired):
+        DastModule()._run_zap("http://127.0.0.1:3000", False)
+    name = calls[0][calls[0].index("--name") + 1]
+    assert calls[1] == ["docker", "rm", "-f", name]
+
+
+def test_preflight_checks_tools_and_targets_without_scanning(monkeypatch, tools_ready):
+    scope = make_scope(urls=("http://127.0.0.1:3000", "http://127.0.0.1:4000"))
+    module = DastModule()
+    monkeypatch.setattr(dast_mod, "use_env_tools", lambda: None)
+    monkeypatch.setattr(dast_mod.shutil, "which", lambda n: None)
+    monkeypatch.setattr(dast_mod, "run_tool", lambda *a, **kw: pytest.fail("must not scan"))
+    monkeypatch.setattr(module, "_answers", lambda url: url.endswith("3000"))
+    checks = module.preflight([scope.targets["app"]], scope)
+    assert [(c.subject, c.code) for c in checks] == [
+        ("target", "ok"), ("target", "target_down"), ("zap", "ok"), ("nuclei", "ok")]
+
+
+def test_preflight_contacts_only_authorized_targets(monkeypatch):
+    scope = make_scope()
+    scope.authorized = False
+    module = DastModule()
+    monkeypatch.setattr(module, "_answers", lambda url: pytest.fail("must not connect"))
+    with pytest.raises(ScopeError):
+        module.preflight([scope.targets["app"]], scope)
 
 
 def test_nuclei_command_is_safe_by_default():
@@ -289,7 +368,7 @@ def test_nuclei_command_is_safe_by_default():
     assert cmd[cmd.index("-u") + 1] == "http://127.0.0.1:3000"
 
 
-def test_orchestrator_runs_dast_for_web_target(monkeypatch):
+def test_orchestrator_runs_dast_for_web_target(monkeypatch, tools_ready):
     scope = make_scope()
     module = DastModule({"tools": ["nuclei"]})
     monkeypatch.setattr(dast_mod.shutil, "which", lambda n: "/x/" + n)

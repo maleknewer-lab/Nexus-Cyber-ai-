@@ -8,6 +8,8 @@ out/
 scope/scope.yaml
 *.log
 .pytest_cache/
+# Programs for the scans, e.g. nuclei.exe (see README).
+/tools/
 target-src/
 benchmark/target-src/
 benchmark/report*.json

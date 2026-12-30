@@ -31,8 +31,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import knowledge_base
 import poc
 from core.fingerprint import fingerprint
-from core.scope import Scope, ScopeError
+from core.scope import Scope, ScopeError, TargetType
 from core.suppressions import SuppressionStore, is_user_mark
+from modules.dast import DastModule
 from reporting import html_report, reporter
 from reporting.scan_view import AUTO, NONE, ScanView, load_view
 from webui.runs import RunBusyError, RunManager
@@ -48,6 +49,11 @@ class RunRequest(BaseModel):
     targets: List[str]
     modules: List[Literal["recon", "sast", "authz", "finance", "sca", "dast"]]
     active: bool = False
+
+
+class PreflightRequest(BaseModel):
+    scope: str
+    targets: List[str]
 
 
 class MarkRequest(BaseModel):
@@ -179,6 +185,18 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
         except RunBusyError as exc:
             raise HTTPException(409, str(exc)) from exc
         return run.snapshot()
+
+    @app.post("/api/preflight", dependencies=api)
+    def preflight(req: PreflightRequest) -> dict:
+        # Scans nothing: asks for the tools and sends one request to each target URL.
+        loaded = _load_scope(req.scope)
+        try:
+            targets = [loaded.authorize(name) for name in req.targets]
+            checks = DastModule().preflight(
+                [t for t in targets if t.type is TargetType.WEB], loaded)
+        except ScopeError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        return {"checks": [c.to_dict() for c in checks]}
 
     @app.get("/api/run", dependencies=api)
     def status(since: int = 0) -> dict:

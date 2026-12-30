@@ -127,11 +127,27 @@ Optional tools; whatever is missing is listed above the results as not scanned:
 |--------|-------|
 | SAST   | semgrep (installed with the requirements) |
 | SCA    | [Node.js](https://nodejs.org/) for npm audit, [osv-scanner](https://google.github.io/osv-scanner/installation/) |
-| DAST   | [nuclei](https://github.com/projectdiscovery/nuclei) on `PATH`; Docker Desktop for ZAP |
+| DAST   | [nuclei](https://github.com/projectdiscovery/nuclei/releases) in the `tools` folder or on `PATH`; Docker Desktop for ZAP |
 | Recon  | [nmap](https://nmap.org/download.html), for `network` targets only |
 
 ZAP runs inside Docker Desktop and reaches an app on `localhost` through
 `host.docker.internal`; no Docker setting has to be changed.
+
+To prepare DAST, start Docker Desktop, then in PowerShell in the project folder:
+
+```powershell
+mkdir -Force tools
+Invoke-WebRequest https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_windows_amd64.zip -OutFile tools\nuclei.zip
+Expand-Archive tools\nuclei.zip tools -Force
+.\tools\nuclei.exe -update-templates
+docker pull ghcr.io/zaproxy/zaproxy:stable
+```
+
+Before a scan with DAST, the page checks Docker, the ZAP image, nuclei with its
+templates, and that each target answers. If something is missing, it says what to do
+and waits; **ابدأ رغم ذلك** starts the scan without it. The button **تحقق من الجاهزية**
+runs the same check alone. A target that stops answering during a scan is not
+scanned by the next tool, and the report says so.
 
 ### Linux / macOS
 

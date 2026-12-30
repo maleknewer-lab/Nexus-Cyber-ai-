@@ -12,6 +12,7 @@ from core.finding import Finding, OwaspCategory, Severity
 from core.module_base import Module
 from core.scope import ScopeError, TargetType
 from modules.dast import DastModule
+from modules.dast_env import _MESSAGES, Check
 from webui.app import create_app
 from webui.runs import RunManager
 
@@ -276,3 +277,34 @@ def test_results_survive_a_failed_save(client, runs, pipeline, scope_file, monke
     assert client.get("/api/scans").json()["scans"] == []
     assert len(client.get(f"/api/scans/{scan_id}").json()["findings"]) == 1
     assert any("disk full" in line for line in client.get("/api/run").json()["run"]["log"])
+
+
+# ---- DAST readiness ------------------------------------------------------
+
+def test_preflight_reports_checks(client, scope_file, monkeypatch):
+    seen = []
+
+    def preflight(self, targets, scope):
+        seen.extend(t.name for t in targets)
+        return [Check("zap", "fail", "docker_stopped", "npipe")]
+
+    monkeypatch.setattr(DastModule, "preflight", preflight)
+    res = client.post("/api/preflight", json={"scope": str(scope_file), "targets": ["web1"]})
+    assert res.status_code == 200 and seen == ["web1"]
+    assert res.json()["checks"] == [{"subject": "zap", "state": "fail", "code": "docker_stopped",
+                                     "detail": "npipe", "command": None}]
+
+
+def test_preflight_is_guarded(client, scope_file, monkeypatch):
+    monkeypatch.setattr(DastModule, "preflight", lambda *a: pytest.fail("must not run"))
+    req = {"scope": str(scope_file), "targets": ["web1"]}
+    assert client.post("/api/preflight", json=req, headers={"X-Nexus-Token": ""}).status_code == 403
+    assert client.post("/api/preflight", json={**req, "targets": ["other"]}).status_code == 403
+    scope_file.write_text(SCOPE.format(authorized="false"), encoding="utf-8")
+    assert client.post("/api/preflight", json=req).status_code == 403
+
+
+def test_page_explains_every_check_code(client):
+    page = client.get("/").text
+    for code in _MESSAGES:
+        assert re.search(rf"^  {code}: \"", page, re.M), code

@@ -23,8 +23,10 @@ Safety
   only when BOTH the caller asks for it (option ``active=True`` / CLI
   ``--dast-active``) AND the target opts in with ``allow_active_scan: true`` in
   scope.yaml. Otherwise the passive baseline runs.
-* Degrades gracefully: a missing tool or failed run becomes an informational
-  diagnostic finding instead of crashing the pipeline.
+* Degrades gracefully: a missing tool, a stopped Docker engine or a target that
+  does not answer becomes an informational diagnostic finding that names the cause
+  (``modules/dast_env.py``) instead of crashing the pipeline. ``preflight`` reports
+  the same before a scan.
 """
 
 from __future__ import annotations
@@ -34,10 +36,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import urlsplit
 
 import requests
@@ -45,8 +49,10 @@ import requests
 from core.finding import Finding, FindingStatus, OwaspCategory, Severity
 from core.module_base import Module
 from core.owasp_map import owasp_from_cwes, owasp_from_tags
-from core.proc import run_tool
+from core.proc import run_tool, use_env_tools
 from core.scope import Scope, Target, TargetType
+from modules import dast_env
+from modules.dast_env import Check, NotReadyError
 
 _ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
 _ZAP_BASELINE = "zap-baseline.py"
@@ -279,11 +285,39 @@ class DastModule(Module):
             # Fail-closed: re-authorize the exact URL right before scanning it.
             # A ScopeError here propagates and aborts the run (safety stop).
             scope.authorize(target.name, base_url)
-            if "zap" in tools:
-                findings.extend(self._zap(target, scope, base_url) + self._stopped(target, base_url, "zap"))
-            if "nuclei" in tools:
-                findings.extend(self._nuclei(target, scope, base_url) + self._stopped(target, base_url, "nuclei"))
+            for tool, scan in (("zap", self._zap), ("nuclei", self._nuclei)):
+                if tool not in tools:
+                    continue
+                # Also between the tools: the first can bring the target down.
+                if not self._answers(base_url):
+                    down = Check("target", dast_env.FAIL, "target_down", base_url)
+                    findings.append(self._info(
+                        target, f"Target does not answer, {tool} did not run",
+                        down.message(), base_url, tool=tool))
+                    continue
+                findings.extend(scan(target, scope, base_url) + self._stopped(target, base_url, tool))
         return findings
+
+    def preflight(self, targets: Sequence[Target], scope: Scope) -> List[Check]:
+        """Check the tools and every target URL without scanning anything."""
+        use_env_tools()  # sees what was installed since we started
+        tools = [t.lower() for t in self.options.get("tools", ["zap", "nuclei"])]
+        checks: List[Check] = []
+        for target in targets:
+            for base_url in target.urls:
+                scope.authorize(target.name, base_url)
+                up = self._answers(base_url)
+                checks.append(Check("target", dast_env.OK if up else dast_env.FAIL,
+                                    "ok" if up else "target_down", base_url))
+            if not target.urls:
+                checks.append(Check("target", dast_env.FAIL, "no_urls", target.name))
+        if "zap" in tools:
+            local = self._local_zap(_ZAP_BASELINE)
+            checks.append(Check("zap", dast_env.OK, "ok") if local
+                          else dast_env.check_docker(self._zap_image()))
+        if "nuclei" in tools:
+            checks.append(self._check_nuclei())
+        return checks
 
     def _stopped(self, target: Target, base_url: str, tool: str) -> List[Finding]:
         """A target that went down during the scan was only checked in part."""
@@ -317,8 +351,10 @@ class DastModule(Module):
             )
         try:
             data = self._run_zap(base_url, active)
-        except FileNotFoundError as exc:
-            return [self._info(target, "DAST dependency missing: OWASP ZAP", str(exc), base_url, tool="zap")]
+        except NotReadyError as exc:
+            title = ("DAST dependency missing: OWASP ZAP" if exc.check.code == "docker_missing"
+                     else "ZAP did not run: Docker is not ready")
+            return [self._info(target, title, str(exc), base_url, tool="zap")]
         except Exception as exc:  # noqa: BLE001
             return [self._info(target, "ZAP run failed", str(exc), base_url, tool="zap")]
         findings = parse_zap_json(data, target, scope, self.name)
@@ -326,36 +362,52 @@ class DastModule(Module):
             f.evidence["scan_mode"] = "active" if active else "passive"
         return findings
 
-    def _zap_command(self, base_url: str, active: bool, workdir: Path, report: str) -> List[str]:
+    def _zap_image(self) -> str:
+        return self.options.get("zap_docker_image", _ZAP_IMAGE)
+
+    @staticmethod
+    def _local_zap(script: str) -> bool:
+        # Windows cannot start a .py file as a program, so there it is always Docker.
+        return sys.platform != "win32" and shutil.which(script) is not None
+
+    def _zap_command(self, base_url: str, active: bool, workdir: Path, report: str,
+                     container: str = "nexus-zap") -> List[str]:
         script = _ZAP_FULL if active else _ZAP_BASELINE
         args = ["-t", base_url, "-J", report, "-m", str(int(self.options.get("zap_minutes", 5))), "-I"]
-        if shutil.which(script):
+        if self._local_zap(script):
             return [script] + args
-        if shutil.which("docker"):
-            image = self.options.get("zap_docker_image", _ZAP_IMAGE)
-            network = ["--network", "host"]
-            if _DOCKER_DESKTOP:
-                network = []
-                args[1] = _container_url(base_url)
-            return [
-                "docker", "run", "--rm", *network,
-                "-v", f"{workdir}:/zap/wrk:rw", image, script,
-            ] + args
-        raise FileNotFoundError(
-            "Neither ZAP's packaged scan scripts nor docker are available. Install "
-            f"docker (ZAP runs from {_ZAP_IMAGE}) or OWASP ZAP with its scan scripts."
-        )
+        network = ["--network", "host"]
+        if _DOCKER_DESKTOP:
+            network = []
+            args[1] = _container_url(base_url)
+        return [
+            "docker", "run", "--rm", "--name", container, *network,
+            "-v", f"{workdir}:/zap/wrk:rw", self._zap_image(), script,
+        ] + args
 
     # Isolated so tests can monkeypatch it without launching ZAP.
     def _run_zap(self, base_url: str, active: bool) -> Dict[str, Any]:
         report = "zap-report.json"
+        if not self._local_zap(_ZAP_FULL if active else _ZAP_BASELINE):
+            docker = dast_env.check_docker(self._zap_image())
+            if docker.state == dast_env.FAIL:
+                raise NotReadyError(docker)
+            if docker.state == dast_env.WARN:
+                self.log.warning("%s", docker.message())
+        container = f"nexus-zap-{uuid.uuid4().hex[:12]}"
         with tempfile.TemporaryDirectory(prefix="nexus-zap-") as tmp:
             workdir = Path(tmp)
             os.chmod(workdir, 0o777)  # the ZAP container runs as a non-root user
-            cmd = self._zap_command(base_url, active, workdir, report)
+            cmd = self._zap_command(base_url, active, workdir, report, container)
             self.log.info("Running: %s", " ".join(cmd))
-            proc = run_tool(
-                cmd, cwd=workdir, timeout=float(self.options.get("timeout", 3600)))
+            try:
+                proc = run_tool(
+                    cmd, cwd=workdir, timeout=float(self.options.get("timeout", 3600)))
+            except subprocess.TimeoutExpired:
+                if cmd[0] == "docker":
+                    # Only the docker command was stopped; the scan itself goes on.
+                    run_tool(["docker", "rm", "-f", container], timeout=60)
+                raise
             # ZAP exits non-zero when it finds warnings/failures; read the report regardless.
             for candidate in (workdir / report, Path("/zap/wrk") / report):
                 if candidate.is_file():
@@ -374,18 +426,19 @@ class DastModule(Module):
     # ---- nuclei -------------------------------------------------------
 
     def _nuclei(self, target: Target, scope: Scope, base_url: str) -> List[Finding]:
-        if shutil.which("nuclei") is None:
-            return [self._info(
-                target, "DAST dependency missing: nuclei",
-                "The nuclei binary is not installed. See "
-                "https://github.com/projectdiscovery/nuclei#install-nuclei",
-                base_url, tool="nuclei",
-            )]
+        ready = self._check_nuclei()
+        if ready.state == dast_env.FAIL:
+            title = ("DAST dependency missing: nuclei" if ready.code == "nuclei_missing"
+                     else "nuclei did not run")
+            return [self._info(target, title, ready.message(), base_url, tool="nuclei")]
         try:
             lines = self._run_nuclei(base_url)
         except Exception as exc:  # noqa: BLE001
             return [self._info(target, "nuclei run failed", str(exc), base_url, tool="nuclei")]
         return parse_nuclei_jsonl(lines, target, scope, self.name)
+
+    def _check_nuclei(self) -> Check:
+        return dast_env.check_nuclei(own_templates=bool(self.options.get("nuclei_templates")))
 
     def _nuclei_command(self, base_url: str) -> List[str]:
         cmd = [

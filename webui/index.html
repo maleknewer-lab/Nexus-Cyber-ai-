@@ -63,6 +63,9 @@ th { font-size: 13.5px; color: var(--muted); font-weight: 600; white-space: nowr
 .sev { font-weight: 700; }
 .sev-critical { color: var(--critical); } .sev-high { color: var(--high); } .sev-medium { color: var(--medium); }
 .sev-low { color: var(--low); } .sev-info { color: var(--info); }
+.state-ok { color: var(--ok); } .state-warn { color: var(--medium); font-weight: 600; } .state-fail { color: var(--err-text); font-weight: 600; }
+#preflight ul { margin: 6px 0 0; padding-inline-start: 20px; }
+#preflight li { margin-bottom: 8px; overflow-wrap: anywhere; }
 .state-running { color: var(--accent); font-weight: 600; } .state-done { color: var(--ok); }
 .state-failed { color: var(--err-text); font-weight: 600; } .state-pending, .state-skipped { color: var(--muted); }
 pre { direction: ltr; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 8px 0 0; font: 12.5px/1.55 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 300px; }
@@ -122,6 +125,15 @@ summary { cursor: pointer; margin-top: 14px; }
           <span>تشغيل فحص ZAP النشط، وهو يرسل حمولات هجومية فعلية إلى التطبيق
             <br><span class="muted" id="active-hint"></span></span>
         </label>
+      </fieldset>
+      <fieldset id="preflight" hidden>
+        <legend>جاهزية الفحص الديناميكي (DAST)</legend>
+        <div class="row">
+          <button id="preflight-run" type="button">تحقق من الجاهزية</button>
+          <span class="muted" id="preflight-state" role="status">يتحقق من Docker وZAP وnuclei ومن أن التطبيق يعمل، دون فحص.</span>
+        </div>
+        <ul id="preflight-checks" hidden></ul>
+        <button id="start-anyway" type="button" hidden>ابدأ رغم ذلك</button>
       </fieldset>
       <div class="actions row">
         <button id="start" class="primary" type="button">ابدأ الفحص</button>
@@ -274,12 +286,76 @@ function refreshOptions() {
   $("active-hint").textContent = canActivate
     ? `يعمل فقط على: ${allowed.join("، ")}. بقية الأهداف تُفحص دون هجمات.`
     : "يتطلب اختيار DAST وهدفًا فيه allow_active_scan: true داخل ملف النطاق.";
+  $("preflight").hidden = !modules.includes("dast");
+  $("preflight-run").disabled = checking || running || !scope.authorized || !targets.length;
   const reason = running ? "يوجد فحص قيد التشغيل."
     : !scope.authorized ? "ملف النطاق غير مصرّح."
     : !targets.length ? "اختر هدفًا واحدًا على الأقل."
-    : !modules.length ? "اختر وحدة واحدة على الأقل." : "";
+    : !modules.length ? "اختر وحدة واحدة على الأقل."
+    : checking ? "جارٍ التحقق من جاهزية DAST…" : "";
   $("start").disabled = Boolean(reason);
   $("start-hint").textContent = reason;
+}
+
+// ---- DAST readiness ------------------------------------------------------
+
+let checking = false;
+const PREFLIGHT_HINT = $("preflight-state").textContent;
+const CHECK_SUBJECT = { target: "التطبيق", zap: "ZAP عبر Docker", nuclei: "nuclei" };
+const CHECK_STATE = { ok: "جاهز", warn: "تنبيه", fail: "غير جاهز" };
+const CHECK_AR = {
+  docker_missing: "لم يُعثر على Docker. ثبّت Docker Desktop وشغّله.",
+  docker_stopped: "Docker مثبّت لكن محرّكه متوقف. افتح Docker Desktop وانتظر حتى يظهر أن المحرّك يعمل، ثم أعد التحقق.",
+  docker_windows_containers: "Docker Desktop مضبوط على حاويات ويندوز. من أيقونته بجانب الساعة اختر Switch to Linux containers.",
+  docker_error: "Docker مثبّت لكنه رفض الطلب.",
+  zap_image_missing: "صورة ZAP غير منزّلة بعد. سينزّلها الفحص تلقائيًا وقد يطول ذلك، والأفضل تنزيلها أولاً بهذا الأمر:",
+  nuclei_missing: "لم يُعثر على nuclei. نزّله من github.com/projectdiscovery/nuclei/releases وضع nuclei.exe في مجلد tools داخل مجلد المشروع.",
+  nuclei_error: "nuclei موجود لكنه لا يعمل.",
+  nuclei_templates_missing: "nuclei بلا قوالب فحص. نزّلها مرة واحدة بهذا الأمر:",
+  no_urls: "لا يوجد urls لهذا الهدف في ملف النطاق.",
+  target_down: "لا يوجد ردّ من هذا العنوان. شغّل التطبيق ثم أعد التحقق.",
+};
+
+function clearPreflight() {
+  $("preflight-checks").hidden = $("start-anyway").hidden = true;
+  $("preflight-state").textContent = PREFLIGHT_HINT;
+}
+
+// True when nothing stands in the way of a complete DAST scan.
+async function preflight() {
+  clearPreflight();
+  checking = true;
+  refreshOptions();
+  $("preflight-state").textContent = "جارٍ التحقق…";
+  try {
+    const { checks } = await (await api("/api/preflight", { method: "POST", body: JSON.stringify({
+      scope: loadedPath, targets: checked($("targets")) }) })).json();
+    $("preflight-checks").replaceChildren(...checks.map(c => el("li", {},
+      el("strong", { textContent: CHECK_SUBJECT[c.subject] || c.subject }), ": ",
+      el("span", { className: `state-${c.state}`, textContent: CHECK_STATE[c.state] }),
+      c.code === "ok" ? "" : `. ${CHECK_AR[c.code] || c.code}`,
+      c.command ? el("pre", { textContent: c.command }) : null,
+      c.detail ? el("div", {}, el("span", { className: "muted ltr", textContent: c.detail })) : null)));
+    $("preflight-checks").hidden = false;
+    const ready = !checks.some(c => c.state === "fail");
+    $("preflight-state").textContent = ready ? "كل ما يلزم جاهز." : "بعض ما يلزم غير جاهز، ولن يكتمل فحص DAST دونه.";
+    return ready;
+  } catch (e) {
+    $("preflight-state").textContent = `تعذّر التحقق: ${e.message}`;
+    return false;
+  } finally {
+    checking = false;
+    refreshOptions();
+  }
+}
+
+async function startChecked() {
+  if (checked($("modules")).includes("dast") && !await preflight()) {
+    $("start-anyway").hidden = false;
+    $("preflight").scrollIntoView({ block: "center" });
+    return;
+  }
+  await startRun();
 }
 
 async function startRun() {
@@ -647,8 +723,10 @@ $("modules").append(...MODULES.map(([name, hint]) => el("label", { className: "c
   el("span", {}, el("strong", { textContent: name.toUpperCase() }), el("br"), el("span", { className: "muted", textContent: hint })))));
 $("load-scope").onclick = loadScope;
 $("scope-path").onkeydown = e => { if (e.key === "Enter") loadScope(); };
-$("options").addEventListener("change", refreshOptions);
-$("start").onclick = startRun;
+$("options").addEventListener("change", () => { clearPreflight(); refreshOptions(); });
+$("preflight-run").onclick = preflight;
+$("start").onclick = startChecked;
+$("start-anyway").onclick = () => { $("start-anyway").hidden = true; startRun(); };
 $("export").onclick = () => exportReport().catch(e => alert(e.message));
 $("base").onchange = () => openScan(view.scan.id, $("base").value);
 $("owasp").onchange = $("change").onchange = $("search").oninput = $("show-fp").onchange = showFindings;

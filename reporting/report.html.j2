@@ -115,6 +115,16 @@
     لا تُثبَّت عادةً مع التطبيق المنشور، لكنها تعمل على أجهزة المطورين وخوادم البناء.</p>
   {% endif %}
 
+  {% if record.tool_runs %}
+  <p class="muted">ما نفّذته أدوات فحص التطبيق:</p>
+  <ul class="plain">
+    {% for target, runs in record.tool_runs.items() %}{% for run in runs %}
+    <li><span class="ltr">{{ run.tool }}</span> على <span class="ltr">{{ run.url }}</span>:
+      {% if "templates" in run %}{{ run.templates }} قالباً مُحمَّلاً، {{ run.requests }} طلباً ({{ run.errors }} منها فشل)، {% endif %}{{ run.findings }} نتيجة</li>
+    {% endfor %}{% endfor %}
+  </ul>
+  {% endif %}
+
   {% if gaps %}
   <div class="warn">
     أجزاء لم تُفحص، فغياب النتائج فيها لا يعني أنها سليمة:

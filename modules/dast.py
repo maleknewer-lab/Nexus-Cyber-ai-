@@ -40,8 +40,9 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 import requests
@@ -77,6 +78,47 @@ _NUCLEI_SEVERITY = {
 
 # How many affected instances (URLs) to keep as evidence per ZAP alert.
 _MAX_INSTANCES = 10
+
+
+# From this share of failed requests on, few or no results say little about the target.
+_MANY_ERRORS = 0.5
+
+
+@dataclass
+class NucleiRun:
+    """What nuclei printed, and what it says it did."""
+
+    lines: List[str]                                     # findings, JSON lines
+    stats: Dict[str, int] = field(default_factory=dict)  # templates, requests, errors; {} = unknown
+    failure: str = ""                                    # why it ended early, if it did
+
+
+def _nuclei_stats(stderr: str) -> Dict[str, int]:
+    """The last statistics line (``-stats-json``); its numbers are strings, or "n/a"."""
+    stats: Dict[str, int] = {}
+    for line in stderr.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and "templates" in data:
+            stats = {key: int(value) if (value := str(data.get(key, ""))).isdigit() else 0
+                     for key in ("templates", "requests", "errors")}
+    return stats
+
+
+def _nuclei_errors(stderr: str) -> str:
+    """The lines in which nuclei says why it stopped, else the end of what it printed."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip() and not line.startswith("{")]
+    fatal = [line for line in lines if line.startswith(("[FTL]", "[ERR]"))]
+    return "\n".join(fatal or lines)[-500:]
+
+
+def _text(output) -> str:
+    """``TimeoutExpired`` can carry bytes even when the run was in text mode."""
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else output or ""
 
 
 def _strip_html(text: str) -> str:
@@ -360,6 +402,7 @@ class DastModule(Module):
         findings = parse_zap_json(data, target, scope, self.name)
         for f in findings:
             f.evidence["scan_mode"] = "active" if active else "passive"
+        self.runs.append({"tool": "zap", "url": base_url, "findings": len(findings)})
         return findings
 
     def _zap_image(self) -> str:
@@ -436,22 +479,55 @@ class DastModule(Module):
             notes = [self._info(target, "nuclei ran with incomplete templates",
                                 ready.message(), base_url, tool="nuclei")]
         try:
-            lines = self._run_nuclei(base_url)
+            run = self._run_nuclei(base_url)
         except Exception as exc:  # noqa: BLE001
             return [self._info(target, "nuclei run failed", str(exc), base_url, tool="nuclei")]
-        return notes + parse_nuclei_jsonl(lines, target, scope, self.name)
+        findings = parse_nuclei_jsonl(run.lines, target, scope, self.name)
+        self.runs.append({"tool": "nuclei", "url": base_url, "findings": len(findings), **run.stats})
+        self.log.info("nuclei: %s, %d finding(s)", run.stats or "no statistics", len(findings))
+        problem = self._nuclei_problem(run)
+        if problem:
+            notes.append(self._info(target, *problem, base_url, tool="nuclei"))
+        return notes + findings
+
+    @staticmethod
+    def _nuclei_problem(run: NucleiRun) -> Optional[Tuple[str, str]]:
+        """Title and text if "no results" from this run would not mean "nothing found"."""
+        templates, requests_, errors = (run.stats.get(k, 0) for k in ("templates", "requests", "errors"))
+        if run.failure:
+            return "nuclei did not finish", (
+                f"{run.failure} It had loaded {templates} templates and sent {requests_} requests. "
+                "Results found until then are kept.")
+        if not run.stats:
+            return "nuclei did not say what it checked", (
+                "It ended without an error but printed no statistics, so it is not known whether any "
+                "template ran.")
+        if not templates or not requests_:
+            return "nuclei checked nothing", (
+                f"It ended without an error, but loaded {templates} templates and sent {requests_} requests.")
+        if errors >= requests_ * _MANY_ERRORS:
+            return "Most nuclei requests failed", (
+                f"{errors} of {requests_} requests got no answer. The target was probably down or overloaded, "
+                "so few or no results do not mean that it is safe. Lower the request rate and scan again.")
+        return None
 
     def _check_nuclei(self) -> Check:
         return dast_env.check_nuclei(own_templates=bool(self.options.get("nuclei_templates")))
 
     def _nuclei_command(self, base_url: str) -> List[str]:
         cmd = [
-            "nuclei", "-u", base_url, "-jsonl", "-silent",
+            # Not -silent: that hides every error. Findings are on stdout, the rest on stderr.
+            "nuclei", "-u", base_url, "-jsonl", "-no-color",
+            "-stats-json", "-stats-interval", "60",  # how many templates and requests
+            "-no-stdin",  # it would wait for more targets on an open stdin
             "-no-interactsh",            # no external OAST callbacks
             "-disable-update-check",
             # No denial of service, and none that ask other services on the internet
             # (profiles on websites, leaked keys and logins) instead of the target.
-            "-etags", "dos,osint,token-spray,creds-stuffing",
+            # The second line is nuclei's own default list. It reads that from a file which is
+            # missing when the templates did not come from its own download.
+            "-etags", "dos,osint,token-spray,creds-stuffing,"
+                      "local,fuzz,bruteforce,txt-service",
             # A few templates call an outside address. Their errors would make nuclei
             # drop the target and end with no results, which looks like a clean scan.
             "-no-mhe",
@@ -466,13 +542,20 @@ class DastModule(Module):
         return cmd
 
     # Isolated so tests can monkeypatch it without launching nuclei.
-    def _run_nuclei(self, base_url: str) -> List[str]:
+    def _run_nuclei(self, base_url: str) -> NucleiRun:
         cmd = self._nuclei_command(base_url)
         self.log.info("Running: %s", " ".join(cmd))
-        proc = run_tool(cmd, timeout=float(self.options.get("timeout", 3600)))
-        if proc.returncode != 0 and not proc.stdout.strip():
-            raise RuntimeError(proc.stderr.strip()[-500:] or f"nuclei exited {proc.returncode}")
-        return proc.stdout.splitlines()
+        timeout = float(self.options.get("timeout", 3600))
+        try:
+            proc = run_tool(cmd, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            # What it found until then is as good as any other result.
+            return NucleiRun(_text(exc.stdout).splitlines(), _nuclei_stats(_text(exc.stderr)),
+                             f"Stopped after {timeout:.0f} seconds.")
+        failure = ""
+        if proc.returncode != 0:
+            failure = _nuclei_errors(proc.stderr) or f"nuclei exited {proc.returncode}."
+        return NucleiRun(proc.stdout.splitlines(), _nuclei_stats(proc.stderr), failure)
 
     # ---- helpers ------------------------------------------------------
 

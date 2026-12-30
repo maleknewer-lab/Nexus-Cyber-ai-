@@ -59,6 +59,7 @@ class ScanRecord:
     finished_at: Optional[str] = None
     coverage: Coverage = field(default_factory=dict)
     failed_steps: List[str] = field(default_factory=list)  # "target: MODULE"
+    tool_runs: Dict[str, List[dict]] = field(default_factory=dict)  # per target, see Module.runs
     results: Dict[str, List[Finding]] = field(default_factory=dict)
 
     @property

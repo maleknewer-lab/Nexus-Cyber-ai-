@@ -154,6 +154,7 @@ class RunManager:
             record.finished_at = utc_now()
             record.state = state
             record.coverage, record.failed_steps = orchestrator.coverage, orchestrator.failed
+            record.tool_runs = orchestrator.tool_runs
             try:
                 self.history.save(record)
             except Exception as exc:  # noqa: BLE001 - the results are still shown

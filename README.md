@@ -37,6 +37,8 @@ base, custom rules and assisted authorization testing from the roadmap:
   `--semgrep-config nexus-nodejs`.
 - **Authorization module** (`modules/authz.py`) — assisted testing of access control
   and business logic, see [below](#authorization-and-business-logic-tests).
+  It also points at requests another website can forge (CSRF), negative quantities,
+  payments that an unknown payment method skips, and logins without a limit on attempts.
 - **Finance module** (`modules/finance.py`) — safeguards of code that moves money, see
   [below](#financial-checks).
 - **Analysis layer** (`modules/analysis.py`) — de-duplicates findings, suppresses
@@ -53,6 +55,8 @@ base, custom rules and assisted authorization testing from the roadmap:
   Advisories reported by both tools are merged.
   Packages that the lockfile installs for development only are marked and listed
   last; their severity stays as it is.
+  The report, the web UI and the console show one entry per package, with the upgrade
+  that fixes it and the package that brings it in; every advisory is inside.
 - **DAST module** (`modules/dast.py`) — **OWASP ZAP** packaged scans (local
   scripts or the official Docker image) and **nuclei** against the target's
   authorized `urls`. Every base URL is re-authorized before a scan and any

@@ -176,9 +176,9 @@ def test_suspicions_and_tests(project):
         "DELETE /cache": {"authz-missing-auth": "medium"},
         "GET /api/bookings/:id": {"authz-idor": "medium"},
         "GET /api/bookings/:id/notes": {"authz-idor-test": "info"},
-        "POST /api/bookings/:id/notes": {"authz-idor-test": "info"},
-        "POST /api/bookings/:id/confirm": {"authz-idor": "medium", "authz-workflow": "low"},
-        "POST /api/bookings/:id/cancel": {"authz-idor-test": "info", "authz-workflow-test": "info"},
+        "POST /api/bookings/:id/notes": {"authz-idor-test": "info", "authz-csrf": "medium"},
+        "POST /api/bookings/:id/confirm": {"authz-idor": "medium", "authz-workflow": "low", "authz-csrf": "medium"},
+        "POST /api/bookings/:id/cancel": {"authz-idor-test": "info", "authz-workflow-test": "info", "authz-csrf": "medium"},
         "POST /api/bookings": {"authz-price": "medium"},
         "GET /api/admin/users": {"authz-privilege": "medium"},
         "DELETE /api/admin/users/:id": {"authz-privilege-test": "info"},
@@ -283,3 +283,131 @@ app.post('/feedback', (req, res) => res.json(save(req.body.text)));
 """})))
     assert "authz-missing-auth" in str(found["GET /metrics"])
     assert "authz-missing-auth" not in str(found.get("POST /feedback"))
+
+
+# ---- forged requests, guessing, business logic -----------------------------
+
+SESSION_APP = """
+const app = require('express')();
+app.use(express.urlencoded({ extended: false }));
+%s
+app.post('/profile', async (req, res) => {
+  const user = sessions.get(req.cookies.token);
+  if (!user) return res.sendStatus(401);
+  await User.update({ name: req.body.name }, { where: { id: user.id } });
+  res.end();
+});
+app.put('/profile', async (req, res) => {
+  await User.update({ name: req.body.name }, { where: { id: sessions.get(req.cookies.token).id } });
+});
+app.get('/bookings/:id/cancel', async (req, res) => {
+  const user = sessions.get(req.cookies.token);
+  await Booking.update({ status: 'cancelled' }, { where: { id: req.params.id, userId: user.id } });
+});
+app.post('/api/profile', async (req, res) => {
+  const user = verify(req.headers.authorization);
+  await User.update({ name: req.body.name }, { where: { id: user.id } });
+});
+"""
+
+
+def flagged(findings, check):
+    return {route for route, checks in by_route(findings).items() if check in checks}
+
+
+@pytest.mark.parametrize("setting, routes", [
+    # PUT makes the browser ask first, and no other site can set the Authorization header.
+    ("", {"POST /profile", "GET /bookings/:id/cancel"}),
+    ("app.use(session({ cookie: { sameSite: 'none' } }));", {"POST /profile", "GET /bookings/:id/cancel"}),
+    # A link still carries a Lax cookie.
+    ("app.use(session({ cookie: { sameSite: 'lax' } }));", {"GET /bookings/:id/cancel"}),
+    ("app.use(csrf({ cookie: true }));", set()),
+    ("app.use(csrfProtection);", set()),
+])
+def test_forged_requests(project, setting, routes):
+    assert flagged(run(project({"app.js": SESSION_APP % setting})), "authz-csrf") == routes
+
+
+def test_json_only_routes_cannot_be_forged_by_a_form(project):
+    code = (SESSION_APP % "").replace("express.urlencoded({ extended: false })", "express.json()")
+    assert "POST /profile" not in flagged(run(project({"app.js": code})), "authz-csrf")
+
+
+def test_an_origin_check_in_the_route_counts(project):
+    code = (SESSION_APP % "").replace("if (!user)", "if (req.headers.origin !== HOME) return res.sendStatus(403);\n  if (!user)")
+    assert "POST /profile" not in flagged(run(project({"app.js": code})), "authz-csrf")
+
+
+@pytest.mark.parametrize("before, body, found", [
+    ("", "", True),
+    ("loginLimiter, ", "", False),
+    ("", "if (user.failedAttempts > 5) return res.sendStatus(423);", False),
+])
+def test_unlimited_attempts(project, before, body, found):
+    path = project({"app.js": f"""
+const app = require('express')();
+app.post('/login', {before}async (req, res) => {{
+  const user = await User.findOne({{ where: {{ email: String(req.body.email) }} }});
+  {body}
+  if (!(await bcrypt.compare(req.body.password, user.hash))) return res.sendStatus(401);
+  res.json(sign(user));
+}});
+"""})
+    assert flagged(run(path), "authz-rate-limit") == ({"POST /login"} if found else set())
+
+
+@pytest.mark.parametrize("check, found", [
+    ("if (stock < req.body.quantity) return res.sendStatus(400);", True),   # only an upper limit
+    ("if (req.body.quantity < 1) return res.sendStatus(400);", False),
+    ("z.object({ quantity: z.number().int().positive() }).parse(req.body);", False),
+])
+def test_negative_quantities(project, check, found):
+    path = project({"app.js": f"""
+const app = require('express')();
+app.post('/basket/items', requireLogin, async (req, res) => {{
+  {check}
+  await Item.create({{ product: req.body.product, quantity: req.body.quantity, owner: req.user.id }});
+}});
+"""})
+    findings = by_route(run(path)).get("POST /basket/items", {})
+    assert ("authz-quantity" in findings) is found
+    if found:
+        assert '"quantity": -100' in findings["authz-quantity"].evidence["test_plan"]["request"]
+
+
+@pytest.mark.parametrize("rest, found", [
+    ("", True),
+    ("else { return res.sendStatus(400); }", False),
+    ("if (!['card', 'wallet'].includes(req.body.paymentMode)) return res.sendStatus(400);", False),
+    ("if (req.body.paymentMode !== 'card') return res.sendStatus(400);", False),
+])
+def test_unknown_way_to_pay(project, rest, found):
+    path = project({"app.js": f"""
+const app = require('express')();
+app.post('/membership', requireLogin, async (req, res) => {{
+  if (req.body.paymentMode === 'card') {{ await chargeCard(req.user); }} {rest}
+  await User.update({{ plan: 'gold' }}, {{ where: {{ id: req.user.id }} }});
+}});
+"""})
+    assert flagged(run(path), "authz-payment-skip") == ({"POST /membership"} if found else set())
+
+
+def test_server_actions_and_nextjs_defaults_are_not_forgeable(project):
+    files = {
+        "package.json": '{"dependencies": {"next": "15"}}',
+        "app/api/name/route.ts": """
+export async function POST(request) {
+  const user = await sessions.get(request.cookies.get('token'));
+  const form = await request.formData();
+  await db.user.update({ where: { id: user.id }, data: { name: form.get('name') } });
+}
+""",
+        "app/actions.ts": "'use server'\nexport async function rename(form) {\n"
+                          "  const user = sessions.get(cookies.token);\n  await db.user.update({ where: { id: user.id } });\n}\n",
+    }
+    assert flagged(run(project(files)), "authz-csrf") == set()
+
+
+def test_files_are_no_sensitive_routes(project):
+    found = run(project({"app.js": "const app = require('express')();\napp.get('/admin.css', style);\napp.get('/admin', page);"}))
+    assert flagged(found, "authz-missing-auth") == {"GET /admin"}

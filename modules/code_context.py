@@ -7,7 +7,12 @@ the project, which :class:`CodeContext` looks at:
 * :meth:`~CodeContext.sample_reason`: the file is a code sample that no program runs;
 * :meth:`~CodeContext.major_version`: which version of a package the code uses;
 * :meth:`~CodeContext.html_fixed`: no user can write any part of the HTML given to React;
-* :meth:`~CodeContext.slash_refused`: a file name was checked for "/" before its use.
+* :meth:`~CodeContext.slash_refused`: a file name was checked for "/" before its use;
+* :meth:`~CodeContext.generated`: a bundler wrote the file;
+* :meth:`~CodeContext.hash_use`: a hash that names or compares content and protects nothing;
+* :meth:`~CodeContext.decides_nothing`: a comparison in a step that lets every request pass;
+* :meth:`~CodeContext.only_times_read`: of a decoded token, only its times are used;
+* :meth:`~CodeContext.made_here`: a value put together from the program's own numbers and texts.
 
 All answer "no" when in doubt, since a "yes" takes a finding out of the open ones.
 """
@@ -60,6 +65,18 @@ hcaptcha gapi FB Chart Swal toastr Handlebars Mustache marked DOMPurify CKEDITOR
 define describe it test expect beforeEach afterEach beforeAll afterAll before after context jest vi xit xdescribe fit fdescribe cy Cypress jasmine sinon chai
 assert browser element by protractor db rs sh print artifacts contract web3 ethers hre task pm http NodeJS Express JSX
 """.split()) - {"db"}
+
+
+_BUNDLE = re.compile(r"__webpack_require__|webpackBootstrap|webpackChunk|parcelRequire|MODULE_NOT_FOUND|"
+                     r"\bfunction\s*\w*\(\w,\w,\w\)\{function \w\(\w,\w\)\{if\(!\w\[\w\]\)")
+_FOR_CONTENT = re.compile(
+    r"e_?tag|check_?sum|md5_?sum|gravatar|avatar|cache_?(?:key|name|bust\w*)|finger_?print|file_?hash|content_?hash|integrity|"
+    r"(?:file|image|img|css|html|svg|asset|template|bundle)_?(?:data|buffer|content|contents|source|src|name|path)?\b", re.I)
+_FOR_SAFETY = re.compile(r"pass(?!ed|es|ing|_?through)|secret|token|salt|credential|auth(?!or(?!i))|(?<!as)(?<!de)sign(?!al|if)|session|otp|\bpin\b|"
+                         r"verif|csrf|xsrf|nonce|api_?key|private|coupon|voucher|licen[cs]e", re.I)
+_FUNCTION_HEAD = re.compile(
+    r"(?:\)\s*(?::[^;{}()=]+)?(?:=>)?|=>)\s*$")
+_BLOCK_HEAD = re.compile(r"(?<![\w$.])(?:if|for|while|switch|catch|with)\s*$")
 
 
 class CodeContext:
@@ -229,3 +246,144 @@ class CodeContext:
             if close(code, m.end() - 1) > at:
                 return not re.search(rf"(?<![\w$.]){name}\s*=(?!=)", code[m.end():at])
         return False
+
+    # ---- files a tool wrote ------------------------------------------------
+
+    def generated(self, rel: str) -> bool:
+        """Written by a bundler. The mistake, if any, is in a source file or a package."""
+        try:
+            with open(self.root / rel, encoding="utf-8", errors="replace") as fh:
+                return bool(_BUNDLE.search(fh.read(5000)))
+        except OSError:
+            return False
+
+    # ---- the function around a line ---------------------------------------
+
+    def _function(self, rel: str, line: int) -> Optional[tuple]:
+        """(code, text, start, end, start of the line) of the innermost function around ``line``."""
+        read = self._read(self.root / rel)
+        if read is None:
+            return None
+        code, text = read
+        starts = [0, *(m.end() for m in re.finditer("\n", code))]
+        if not 0 < line <= len(starts):
+            return None
+        at = starts[line - 1]
+        at += len(code[at:]) - len(code[at:].lstrip())
+        depth = 0
+        for m in reversed(list(re.finditer(r"[{}]", code[:at]))):
+            depth += 1 if m.group() == "}" else -1
+            if depth >= 0:
+                continue
+            depth = 0
+            head = _FUNCTION_HEAD.search(code[max(0, m.start() - 300):m.start()])
+            if head is None:
+                continue
+            begin = m.start()
+            closing = code.rfind(")", 0, m.start())
+            if "=>" not in head.group() or head.group().lstrip().startswith(")"):
+                begin = _opening(code, closing)
+                if _BLOCK_HEAD.search(code[max(0, begin - 20):begin]):
+                    continue
+            # Its name stands before the parameters.
+            begin = code.rfind("\n", 0, begin) + 1
+            return code, text, begin, close(code, m.start()) + 1, at
+        return None
+
+    def hash_use(self, rel: str, line: int) -> bool:
+        """
+        The hash is an ETag, a file name or the address of a picture. The names around it
+        must say so, and none may hint at a password, a token or a signature.
+        """
+        found = self._function(rel, line)
+        if found is None:
+            return False
+        code, text, start, end, at = found
+        if end - start > 6000:
+            return False
+        # What is hashed and what becomes of it: the statement and the lines next to it.
+        near = text[max(start, text.rfind("\n", 0, max(0, text.rfind("\n", 0, at) - 1))):end]
+        near = "\n".join(near.split("\n")[:8])
+        return bool(_FOR_CONTENT.search(near)) and not _FOR_SAFETY.search(text[start:end])
+
+    def decides_nothing(self, rel: str, line: int) -> bool:
+        """
+        ``(req, res, next) => { track(() => req.body.role === 'admin'); next() }``: only calls
+        in a row, then ``next()``. Whatever the comparison says, the request goes on.
+        """
+        found = self._function(rel, line)
+        for _ in range(3):  # the comparison often sits in a callback of its own
+            if found is None:
+                return False
+            code, _text, start, end, at = found
+            body_at = code.find("{", self._parameters_end(code, start))
+            body = code[body_at + 1:end - 1]
+            if re.search(r"(?<![\w$.])next\s*\(\s*\)\s*;?\s*$", body):
+                # A call can still refuse by itself: requireThat(() => ...)
+                names = re.findall(r"(?<![\w$.])((?:[\w$]+\.)*[\w$]+)\s*\(", body)
+                flat = re.sub(r"\{[^{}]*\}", "", body)
+                return (not re.search(r"(?<![\w$.])(?:if|switch|throw|return|await)\b|\bres\b|\?(?![.?])", flat)
+                        and not re.search(r"\bthrow\b|\bres\s*\.", body)
+                        and not any(re.search(r"assert|require|ensure|check|verify|must|guard|allow|deny|refuse|authori", n, re.I)
+                                    for n in names))
+            line = code.count("\n", 0, start) + 1
+            outer = self._function(rel, line)
+            if outer is None or outer[2] == start:
+                return False
+            found = outer
+        return False
+
+    @staticmethod
+    def _parameters_end(code: str, start: int) -> int:
+        opening = code.find("(", start)
+        return close(code, opening) if opening >= 0 else start
+
+    def only_times_read(self, rel: str, line: int) -> bool:
+        """``const t = jwt.decode(x)``, of which only ``t.exp``, ``t.iat`` or ``t.nbf`` is used."""
+        found = self._function(rel, line)
+        if found is None:
+            return False
+        code, _text, _start, end, at = found
+        m = re.match(r"\s*(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=[^;\n]*\bdecode\s*\(", code[at:])
+        if m is None:
+            return False
+        name = re.escape(m.group(1))
+        rest = code[at + m.end():end]
+        uses = [rest[u.end():u.end() + 12] for u in re.finditer(rf"(?<![\w$.]){name}(?![\w$])", rest)]
+        times = [u for u in uses if re.match(r"\s*(?:\?|!)?\.(?:iat|exp|nbf)\b", u)]
+        # The others only ask whether there is a token: t ? ... , if (!t), t && ...
+        return bool(times) and all(u in times or re.match(r"\s*(?:\?(?!\.)|&&|\)|\|\|)", u) for u in uses)
+
+    def made_here(self, rel: str, line: int) -> bool:
+        """``eval(sum)`` where every piece of ``sum`` is a number or a text the program picked."""
+        found = self._function(rel, line)
+        if found is None:
+            return False
+        code, text, start, _end, at = found
+        m = re.search(r"\beval\s*\(\s*([\w$]+)\s*\)", code[at:].split("\n", 1)[0])
+        return bool(m) and self._own(code, text, start, at, m.group(1), 6)
+
+    def _own(self, code: str, text: str, start: int, at: int, name: str, depth: int) -> bool:
+        defined = list(re.finditer(rf"(?<![\w$.])const\s+{re.escape(name)}\s*(?::[^=\n]+)?=(?!=)\s*([^;\n]+)", code[start:at]))
+        if len(defined) != 1 or not depth:
+            return False
+        value = defined[0].group(1)
+        # Known functions of numbers and texts; every other name must be made here as well.
+        value = re.sub(r"\.\s*(?:toString|join|toFixed|length|trim)\b", "", re.sub(r"\bMath\s*\.\s*\w+", "", value))
+        if re.search(r"\.\s*[A-Za-z_$]", value) or "`" in value and "${" in text[start + defined[0].start():start + defined[0].end()]:
+            return False
+        return all(self._own(code, text, start, at, n, depth - 1)
+                   for n in set(re.findall(r"(?<![\w$])[A-Za-z_$][\w$]*", re.sub(r"'[^']*'|\"[^\"]*\"", "", value))) - {"String", "Number"})
+
+
+def _opening(code: str, at: int) -> int:
+    """Index of the bracket that the one at ``at`` closes."""
+    depth = 0
+    for i in range(at, -1, -1):
+        if code[i] in ")]}":
+            depth += 1
+        elif code[i] in "([{":
+            depth -= 1
+            if depth == 0:
+                return i
+    return 0

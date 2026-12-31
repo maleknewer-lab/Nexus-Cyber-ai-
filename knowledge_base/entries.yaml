@@ -239,6 +239,71 @@
       { where: { id, userId: req.user.id, status: 'paid' } });
     if (!changed) return res.sendStatus(409);
 
+- id: shared-record-race
+  title: طلبان متزامنان يمحو أحدهما أثر الآخر
+  match: '(?:stock|list)-lost-update'
+  explanation: >-
+    يقرأ الكود المخزون أو القائمة ثم يحسب القيمة الجديدة ثم يكتبها. إن وصل طلبان معاً قرآ القيمة القديمة نفسها، فتُباع
+    قطعة أو يُحجز مكان مرتين، أو يُحسب المستخدم الواحد أكثر من مرة.
+  fix: >-
+    اجعل قاعدة البيانات تطرح بنفسها بشرط أن الباقي يكفي، وتحقق من عدد السجلات التي تغيّرت. وللقوائم استخدم ‎$addToSet
+    مع الشرط داخل الاستعلام، أو جدولاً بمفتاح فريد لكل مستخدم وسجل.
+  example: |
+    const taken = await prisma.slot.updateMany({
+      where: { id, available: { gte: count } },
+      data: { available: { decrement: count } },
+    });
+    if (taken.count !== 1) return res.sendStatus(409);
+
+- id: one-time-code
+  title: رمز لمرة واحدة يبقى صالحاً بعد استخدامه
+  cwe: [294, 804]
+  match: 'one-time-code'
+  explanation: >-
+    يقارن الخادم رمز التحقق أو الكابتشا بالقيمة المحفوظة ولا يحذفها بعد النجاح. يحل المهاجم الكابتشا مرة واحدة ثم يعيد
+    إرسال الجواب نفسه آلاف المرات، أو يستخدم رمزاً رآه من قبل.
+  fix: >-
+    احذف الرمز في الاستعلام نفسه الذي يتحقق منه، حتى لا ينجح طلبان متزامنان. واجعل له مدة قصيرة وعدداً محدوداً من المحاولات.
+  example: |
+    const used = await Code.destroy({ where: { id, value, expiresAt: { [Op.gt]: new Date() } } });
+    if (used !== 1) return res.sendStatus(401);
+
+- id: unsigned-code
+  title: كود خصم أو دعوة يمكن تزويره
+  match: 'encoded-not-signed'
+  explanation: >-
+    تُحفظ قيمة الخصم وتاريخه داخل الكود نفسه بترميز مثل base64 أو z85. الترميز ليس تشفيراً: يفكّه أي شخص ويغيّر نسبة
+    الخصم ثم يعيد ترميزه، فيقبله الخادم.
+  fix: >-
+    أنشئ كوداً عشوائياً واحفظ قيمته ومدته وعدد مرات استخدامه في قاعدة البيانات. إن لزم أن يحمل الكود بياناته فوقّعه
+    بـ HMAC-SHA256 وتحقق من التوقيع أولاً.
+  example: |
+    const code = crypto.randomBytes(10).toString('hex');
+    await Coupon.create({ code, percent: 10, usesLeft: 1, expiresAt });
+
+- id: jsonp
+  title: بيانات المستخدم متاحة لمواقع أخرى عبر JSONP
+  match: 'over-jsonp'
+  explanation: >-
+    يعيد الخادم البيانات كملف JavaScript، فيستطيع أي موقع تحميله بوسم script. يرسل المتصفح ملف الارتباط مع الطلب، فيقرأ
+    الموقع الآخر بيانات المستخدم المسجّل دخوله، مثل بريده.
+  fix: >-
+    استخدم res.json بدلاً من res.jsonp. إن احتاج موقع آخر إلى البيانات فاسمح لعنوانه وحده بإعدادات CORS.
+
+- id: check-before-change
+  title: فحص الاسم قبل تعديله
+  match: 'changed-after-check'
+  cwe: [179, 180]
+  explanation: >-
+    يفحص الكود اسم الملف ثم يفك ترميزه أو يقص جزءاً منه، فيختلف ما فُحص عما يُفتح فعلاً. يمر الاسم
+    ‎secret.bak%00.md لأن آخره ‎.md، ثم يُحذف ما بعد ‎%00 ويُفتح الملف السري.
+  fix: >-
+    فكّ الترميز ونظّف الاسم أولاً، ثم افحص الناتج نفسه الذي ستستخدمه ولا تغيّره بعد ذلك. والأفضل اختيار الملف من قائمة ثابتة.
+  example: |
+    const name = path.basename(decodeURIComponent(req.params.file));
+    if (!ALLOWED.has(name)) return res.sendStatus(404);
+    res.sendFile(name, { root: PUBLIC_DIR });
+
 - id: money-amount
   title: مبلغ دون حدود صحيحة
   cwe: [1284]

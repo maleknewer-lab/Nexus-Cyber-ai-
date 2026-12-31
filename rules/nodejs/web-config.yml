@@ -35,6 +35,8 @@ rules:
       - pattern: req.header('origin')
       - pattern: req.header('Origin')
     pattern-sanitizers:
+      - pattern: "<... $LIST.includes($X) ...> ? $X : $OTHER"
+      - pattern: "<... $LIST.has($X) ...> ? $X : $OTHER"
       - by-side-effect: true
         patterns:
           - pattern-either:

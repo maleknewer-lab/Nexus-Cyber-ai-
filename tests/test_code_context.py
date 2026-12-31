@@ -112,3 +112,79 @@ def test_listing_of_well_known_is_harmless(project):
     out = AnalysisLayer().analyze([finding(root, "a.js:1", rule, 548, "app.use('/.well-known', serveIndex('w'))"),
                                    finding(root, "a.js:2", rule, 548, "app.use('/ftp', serveIndex('ftp'))")])
     assert [f.status for f in out] == [FindingStatus.OPEN, FindingStatus.FALSE_POSITIVE]
+
+
+HASHES = """
+const etag = (body) => { return crypto.createHash('md5').update(body).digest('hex') + 'etag' };
+function avatar (email) {
+  return 'https://gravatar.example/' + crypto.createHash('md5').update(email).digest('hex');
+}
+function store (user, password) {
+  user.avatar = 'x';
+  user.hash = crypto.createHash('md5').update(password).digest('hex');
+}
+const hash = (data) => crypto.createHash('md5').update(data).digest('hex');
+function sign (text, key) {
+  return crypto.createHmac('sha1', key).update(text).digest('hex');
+}
+"""
+
+
+@pytest.mark.parametrize("line, code, severity", [
+    (4, "createHash('md5')", Severity.INFO),
+    (8, "createHash('md5')", Severity.MEDIUM),    # a password
+    (10, "createHash('md5')", Severity.MEDIUM),   # what for is not known
+    (12, "createHmac('sha1', key)", Severity.LOW),
+])
+def test_weak_hashes_depend_on_their_purpose(project, line, code, severity):
+    root = project({**FILES, "server.js": "require('./hash')", "hash.js": HASHES})
+    found, = AnalysisLayer().analyze([finding(root, f"hash.js:{line}", "nexus-weak-hash", 328, "crypto." + code, Severity.MEDIUM)])
+    assert (found.status, found.severity) == (FindingStatus.OPEN, severity)
+
+
+def test_bundles_are_not_reported(project):
+    root = project({**FILES, "public/app.js": "/******/ (() => { // webpackBootstrap\nx.query(y)\n})()\n", "index.html": "app.js"})
+    found, = AnalysisLayer().analyze([finding(root, "public/app.js:2")])
+    assert found.status == FindingStatus.FALSE_POSITIVE and "bundler" in found.evidence["suppressed_reason"]
+
+
+STEPS = """
+exports.watch = () => (req, res, next) => {
+  track(events.admin, () => {
+    return req.body && req.body.role === 'admin'
+  })
+  next()
+}
+exports.refuse = () => (req, res, next) => {
+  if (req.body.role !== 'admin') return res.sendStatus(403)
+  next()
+}
+exports.ensure = () => (req, res, next) => {
+  ensureThat(() => {
+    return req.body.role === 'admin'
+  })
+  next()
+}
+"""
+
+
+@pytest.mark.parametrize("line, harmless", [(4, True), (9, False), (14, False)])
+def test_a_comparison_that_refuses_nobody(project, line, harmless):
+    assert CodeContext(project({"steps.js": STEPS})).decides_nothing("steps.js", line) is harmless
+
+
+@pytest.mark.parametrize("use, harmless", [
+    ("return t && t.exp * 1000 < Date.now()", True),
+    ("return t?.exp && t.sub", False),
+    ("return find(t)", False),
+])
+def test_only_the_times_of_a_token(project, use, harmless):
+    text = f"function late (x) {{\n  const t = jwt.decode(x)\n  {use}\n}}\n"
+    assert CodeContext(project({"t.js": text})).only_times_read("t.js", 2) is harmless
+
+
+@pytest.mark.parametrize("term, harmless", [("Math.floor(Math.random() * 10)", True), ("req.query.a", False), ("given", False)])
+def test_text_put_together_here(project, term, harmless):
+    text = (f"function sum (req, given) {{\n  const a = {term}\n  const ops = ['+', '-']\n"
+            "  const text = a.toString() + ops[1] + '2'\n  return eval(text)\n}\n")
+    assert CodeContext(project({"sum.js": text})).made_here("sum.js", 5) is harmless

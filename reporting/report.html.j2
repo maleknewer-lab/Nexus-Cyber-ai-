@@ -9,7 +9,7 @@
 {% endmacro %}
 
 {% macro finding(f) %}
-<details class="finding"{% if f.severity.value in ("critical", "high") and total <= 60 and dev_tag not in f.tags %} open{% endif %}>
+<details class="finding"{% if f.severity.value in ("critical", "high") and own_total <= 60 and f.source_module != "sca" and dev_tag not in f.tags %} open{% endif %}>
   <summary>{{ sev(f.severity) }} <bdi class="title">{{ f.title }}</bdi>
     {% if change.get(f.id) == "new" %}<span class="badge badge-new">جديدة</span>{% elif change.get(f.id) == "persisting" %}<span class="badge badge-persisting">ما زالت قائمة</span>{% endif %}
     {% if dev_tag in f.tags %}<span class="badge badge-persisting">للتطوير فقط</span>{% endif %}
@@ -82,6 +82,26 @@
   </div>
 </details>
 {% endmacro %}
+{% macro package(p) %}
+<details class="finding">
+  <summary>{{ sev(p.severity) }} <bdi class="title">{{ p.name }}</bdi>
+    <span class="muted">{{ p.findings | length }} {{ "ثغرة معروفة" if p.findings | length == 1 else "ثغرات معروفة" }}</span>
+    {% if p.dev %}<span class="badge badge-persisting">للتطوير فقط</span>{% endif %}
+    {% set fresh = p.findings | selectattr("id", "in", fresh_ids) | list | length %}
+    {% if fresh %}<span class="badge badge-new">{{ fresh }} جديدة</span>{% endif %}
+    <span class="where muted">
+      {% if p.comes_with %}تأتي مع <span class="ltr">{{ p.comes_with | join(", ") }}</span>، {% elif p.not_imported %}لا يستدعيها أي ملف باسمها، {% endif %}<span class="ltr">{{ p.manifests | join(", ") }}</span></span>
+  </summary>
+  <div class="body">
+    <dl class="meta">
+      <dt>الهدف</dt><dd><span class="ltr">{{ p.target }}</span></dd>
+      <dt>الخطورة</dt><dd>{% for s, label in severities if p.counts[s] %}{{ label }}: {{ p.counts[s] }}{{ "، " if not loop.last }}{% endfor %}</dd>
+      {% if p.fixes %}<dt>الترقية</dt><dd><span class="ltr">{{ p.fixes | join(" · ") }}</span></dd>{% endif %}
+    </dl>
+    {% for f in p.findings %}{{ finding(f) }}{% endfor %}
+  </div>
+</details>
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -109,6 +129,10 @@
     <div><strong class="sev-{{ s.value }}">{{ counts[s] }}</strong>{{ label }}</div>
     {% endfor %}
   </div>
+  {% if packages %}
+  <p>الأعداد أعلاه لنتائج التطبيق نفسه. وفي المكتبات {{ advisories }} ثغرة معروفة ضمن {{ packages | length }} مكتبة، وهي مجمّعة حسب المكتبة في <a href="#a06">قسمها</a>
+    <span class="muted">(مكتبات حسب أعلى خطورة: {% for s, label in severities if package_counts[s] %}{{ label }} {{ package_counts[s] }}{{ "، " if not loop.last }}{% endfor %})</span>.</p>
+  {% endif %}
   {% if dev_counts %}
   <p class="muted">منها {{ dev_counts.values() | sum }} في مكتبات للتطوير فقط
     ({% for s, label in severities if dev_counts[s] %}{{ label }}: {{ dev_counts[s] }}{{ "، " if not loop.last }}{% endfor %}).
@@ -177,6 +201,7 @@
     </div>
     {% endif %}
     {% for f in t.findings %}{{ finding(f) }}{% endfor %}
+    {% for p in t.packages %}{{ package(p) }}{% endfor %}
   </div>
   {% endfor %}
   {% endfor %}

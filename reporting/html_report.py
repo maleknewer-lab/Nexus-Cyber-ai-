@@ -26,6 +26,7 @@ from core.finding import Finding, OwaspCategory, Severity
 from core.fingerprint import is_diagnostic
 from core.history import is_active
 from modules.sca import DEV_TAG
+from reporting.packages import by_package, is_package
 from reporting.scan_view import ScanView
 
 _HERE = Path(__file__).parent
@@ -44,7 +45,8 @@ OWASP_AR = {
 _STATE_AR = {"done": "مكتمل", "aborted": "أُوقف لخروجه عن النطاق", "failed": "توقف بسبب خطأ"}
 _EVIDENCE_AR = {
     "check_id": "القاعدة", "tool": "الأداة", "confidence": "درجة الثقة", "code": "الكود",
-    "package": "المكتبة", "version": "الإصدار", "manifest": "الملف", "used_in": "الاستخدام", "scan_mode": "نوع الفحص",
+    "package": "المكتبة", "version": "الإصدار", "manifest": "الملف", "used_in": "الاستخدام",
+    "comes_with": "تأتي مع", "scan_mode": "نوع الفحص",
     "instance_count": "عدد المواضع", "instances": "أمثلة", "curl": "طلب لإعادة التجربة",
     "extracted": "ما استُخرج", "headers": "الترويسات", "status_code": "رمز الاستجابة",
     "port": "المنفذ", "protocol": "البروتوكول", "service": "الخدمة", "product": "المنتج",
@@ -53,7 +55,7 @@ _EVIDENCE_AR = {
     "route": "المسار", "routes": "المسارات", "handler": "دالة المسار", "seen_in": "الموضع في الكود", "middleware": "خطوات التحقق قبله",
 }
 # Bookkeeping, or already shown elsewhere on the finding.
-_EVIDENCE_HIDDEN = {"code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged",
+_EVIDENCE_HIDDEN = {"direct", "imported", "code_hash", "path", "fix", "suppressed_by", "suppressed_reason", "duplicates_merged",
                     "test_plan", "poc", "verification"}
 
 
@@ -68,7 +70,7 @@ def _evidence(f: Finding) -> List[Dict[str, Any]]:
             text = "\n".join(map(str, value))
         elif key == "routes":
             text = "\n".join(map(str, value))
-        elif key == "middleware":
+        elif key in ("middleware", "comes_with"):
             text = ", ".join(map(str, value))
         elif isinstance(value, (dict, list)):
             text = json.dumps(value, ensure_ascii=False, indent=2)
@@ -76,7 +78,7 @@ def _evidence(f: Finding) -> List[Dict[str, Any]]:
             text = str(value)
         rows.append({"label": _EVIDENCE_AR.get(key, key), "text": text,
                      "block": key in ("code", "curl", "affected") or (
-                         isinstance(value, (dict, list)) and key != "middleware")})
+                         isinstance(value, (dict, list)) and key not in ("middleware", "comes_with"))})
     return rows
 
 
@@ -92,6 +94,9 @@ def _types(findings: List[Finding]) -> List[Dict[str, Any]]:
         entry = knowledge_base.lookup(f)
         key = entry.id if entry else None
         groups.setdefault(key, {"kb": entry, "findings": []})["findings"].append(f)
+    for group in groups.values():
+        group["packages"] = by_package(group["findings"])
+        group["findings"] = [f for f in group["findings"] if not is_package(f)]
     return list(groups.values())
 
 
@@ -132,18 +137,22 @@ def render(view: ScanView) -> str:
     record = view.record
     findings = [f for f in record.findings if not is_diagnostic(f)]
     active = [f for f in findings if is_active(f)]
+    own = [f for f in active if not is_package(f)]
+    packages = by_package(active)
     gaps = [f"{step}: لم تكتمل" for step in record.failed_steps]
     gaps += [f"{f.target}: {f.title}. {f.description}".rstrip(". ")
              for f in record.findings if is_diagnostic(f)]
 
     return env.get_template("report.html.j2").render(
         view=view, record=record, diff=view.diff, change=view.change,
+        fresh_ids={i for i, state in view.change.items() if state == "new"},
         style=Markup(style), script=Markup(script),
         csp=f"default-src 'none'; style-src {_csp_hash(style)}; script-src {_csp_hash(script)}; "
             "base-uri 'none'; form-action 'none'",
         state=_STATE_AR.get(record.state, record.state), gaps=gaps,
         severities=[(s, SEVERITY_AR[s]) for s in reversed(Severity)], severity_ar=SEVERITY_AR,
-        counts=Counter(f.severity for f in active), total=len(active), dev_tag=DEV_TAG,
+        counts=Counter(f.severity for f in own), total=len(active), own_total=len(own), packages=packages,
+        package_counts=Counter(p.severity for p in packages), advisories=len(active) - len(own), dev_tag=DEV_TAG,
         dev_counts=Counter(f.severity for f in active if DEV_TAG in f.tags),
         categories=_categories(active),
         false_positives=_by_severity([f for f in findings if not is_active(f)]),

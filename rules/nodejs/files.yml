@@ -167,3 +167,55 @@ rules:
           - pattern: $APP.use($PATH, ..., directory(...), ...)
       # /.well-known is there to be found (RFC 8615).
       - pattern-not: $APP.use('/.well-known', ...)
+
+  - id: nexus-changed-after-check
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A file name is checked first and changed afterwards, so what is opened is not what was
+      checked: "secret.bak%00.md" passes as .md and is opened as secret.bak. Decode and clean
+      the name first, then check it.
+    metadata:
+      cwe: ["CWE-179", "CWE-158"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              if (<... $NAME.endsWith(...) ...>) { ... }
+          - pattern-inside: |
+              if (<... $CHECK($NAME, ...) ...>) { ... }
+          - pattern-inside: |
+              if (<... $OBJ.$CHECK($NAME, ...) ...>) { ... }
+          - pattern-inside: |
+              if (<... $NAME.match(...) ...>) { ... }
+      - pattern-either:
+          - pattern: |
+              $NAME = $CHANGE($NAME);
+              ...
+              $R.$OPEN(<... $NAME ...>, ...);
+          - pattern: |
+              $NAME = $LIB.$CHANGE($NAME);
+              ...
+              $R.$OPEN(<... $NAME ...>, ...);
+          - pattern: |
+              $NAME = $NAME.$CHANGE(...);
+              ...
+              $R.$OPEN(<... $NAME ...>, ...);
+      - metavariable-regex: { metavariable: $CHANGE, regex: '(?i)^(decode\w*|unescape|replace\w*|\w*null_?byte|substr\w*|slice|split|strip\w*|clean\w*|sanitize\w*)$' }
+      - metavariable-regex: { metavariable: $OPEN, regex: '^(sendFile|download|render|readFile\w*|createReadStream|unlink\w*|open)$' }
+      - focus-metavariable: $OPEN
+
+  - id: nexus-upload-any-type
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      This upload accepts every kind of file: multer has no fileFilter, and nothing in its
+      settings looks at the type. Allow the types you need and check the content.
+    metadata:
+      cwe: ["CWE-434"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: LOW
+    patterns:
+      - pattern: multer($SETTINGS)
+      - metavariable-regex: { metavariable: $SETTINGS, regex: '(?is)^\{(?!.*(fileFilter|mimetype|\.\.\.))' }
